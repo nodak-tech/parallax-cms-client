@@ -1,0 +1,125 @@
+name: Publish
+
+# Publishes @nodak-tech/parallax-client to the public npm registry, then tags
+# and releases it as v<version>, whenever main has a version that npm doesn't.
+# A release is just a merged pull request that bumps package.json and
+# CHANGELOG.md. See README.md, Releasing.
+#
+# npm's trusted publisher is tied to this repository and this file name: keep
+# it publish.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/publish.yml
+  # Retry by hand, for example after npm was down. Runs only on main.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Test, build, publish and release
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Creates the v<version> tag and GitHub release.
+      contents: write
+      # npm trusted publishing (OIDC) and provenance.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Find what needs doing
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if npm view "@nodak-tech/parallax-client@$version" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "@nodak-tech/parallax-client@$version is already on npm." >> "$GITHUB_STEP_SUMMARY"
+            published=false
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+            published=true
+          fi
+          # Release a version this run publishes, or, when run by hand, one an
+          # earlier run published but didn't release. Versions published from
+          # the parallax-cms repository (0.2.0 and earlier) have their releases there.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif [ "$published" = "true" ] || [ "$EVENT" = "workflow_dispatch" ]; then
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Install dependencies
+        if: steps.plan.outputs.publish == 'true'
+        run: npm ci
+      - name: Type-check and test
+        if: steps.plan.outputs.publish == 'true'
+        run: npm run typecheck && npm test
+      - name: Build
+        if: steps.plan.outputs.publish == 'true'
+        run: npm run build
+      - name: Check npm accepts this workflow as a trusted publisher
+        if: steps.plan.outputs.publish == 'true'
+        # Asks npm for a publish token the same way `npm publish` does, so a
+        # trusted-publisher mismatch fails here with npm's own reason instead
+        # of a bare 404 from the publish. The token itself is never printed.
+        run: |
+          id_token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).value')"
+          status="$(curl -sS -o exchange.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $id_token" \
+            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@nodak-tech%2fparallax-client")"
+          if [ "$status" != "201" ] && [ "$status" != "200" ]; then
+            echo "::error::npm refused this workflow as a trusted publisher (HTTP $status): $(cat exchange.json). On npmjs.com, open @nodak-tech/parallax-client, Settings, Trusted publishing, and check: GitHub Actions, organization nodak-tech, repository parallax-cms-client, workflow publish.yml, environment empty."
+            rm -f exchange.json
+            exit 1
+          fi
+          rm -f exchange.json
+          echo "npm accepts this workflow as a trusted publisher."
+      - name: Publish to npm
+        if: steps.plan.outputs.publish == 'true'
+        # npm signs in with the job's OIDC token through the package's trusted
+        # publisher on npmjs.com; no npm token is stored. npm only adds
+        # provenance for public repositories, so it is skipped while this
+        # repository is private.
+        env:
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          npm install --global npm@11
+          provenance=--provenance
+          if [ "$REPOSITORY_PRIVATE" = "true" ]; then provenance=--no-provenance; fi
+          npm publish dist --access public "$provenance"
+      - name: Tag and release on GitHub
+        if: steps.plan.outputs.release == 'true'
+        # Release notes are the version's CHANGELOG.md section. A tag or
+        # release made with this workflow's token starts no other workflow.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          TAG: ${{ steps.plan.outputs.tag }}
+        run: |
+          awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' CHANGELOG.md > notes.md
+          printf '\nInstall: `npm install @nodak-tech/parallax-client@%s`\n' "$VERSION" >> notes.md
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md

@@ -1,0 +1,229 @@
+export { imageCaption, markdownImage, markdownImageAlt, markdownImageTitle, rehypeImageCaptions } from "./captions";
+export type CollectionArticle = {
+  id: string; applicationId: string; collectionId: string | null;
+  title: string; slug: string; description: string; excerpt: string; author: string; tags: string[];
+  publishedAt: string | null; createdAt: string; updatedAt: string;
+  coverImage: { url: string; alt: string } | null;
+};
+/**
+ * One published article with its Markdown `content`. Pictures in `content`
+ * are Markdown images whose URL is `/media/{imageId}` on the CMS, and a
+ * picture's caption is the image title: `![Alt](/media/ID "Caption")`. Render
+ * captions with `rehypeImageCaptions` from `@nodak-tech/parallax-client`.
+ */
+export type Article = CollectionArticle & {
+  content: string; seoTitle: string; seoDescription: string; seoTags: string[];
+  coverImage: { url: string; alt: string; width: number; height: number } | null;
+  socialImage: { url: string; alt: string; width: number; height: number } | null;
+};
+export type CollectionArticlePage = {
+  items: CollectionArticle[]; total: number; limit: number; offset: number; hasMore: boolean;
+  page: number; totalPages: number;
+};
+export type EventVenue = { name: string; address: string; city: string; region: string; postalCode: string };
+/** `startsAt`/`endsAt` are UTC instants; present them in `timezone`. All-day events carry dates only. */
+export type CmsEvent = {
+  id: string; applicationId: string;
+  title: string; slug: string; description: string; excerpt: string; author: string; tags: string[];
+  startsAt: string; endsAt: string | null; timezone: string; allDay: boolean; venue: EventVenue; registrationUrl: string;
+  publishedAt: string | null; createdAt: string; updatedAt: string;
+  coverImage: { url: string; alt: string; width: number; height: number } | null;
+};
+/**
+ * One published event with its Markdown `content` and SEO fields, as returned
+ * by `event()`. Pictures and captions in `content` work as in `Article`.
+ */
+export type CmsEventDetail = CmsEvent & {
+  content: string; seoTitle: string; seoDescription: string; seoTags: string[];
+  socialImage: { url: string; alt: string; width: number; height: number } | null;
+};
+/** A collection's stable ID and name. Pass `id` to `collectionArticles()`. */
+export type Collection = { id: string; applicationId: string; name: string; slug: string };
+export type EventPage = {
+  items: CmsEvent[]; total: number; limit: number; offset: number; hasMore: boolean;
+  page: number; totalPages: number;
+};
+export type PublicImage = {
+  id: string; title: string; alt: string; description: string;
+  /** Attribution to show with the photo; empty when not set. Render as plain text. */
+  credit: string; license: string;
+  /** An http or https link to the license terms, or empty. */
+  licenseUrl: string;
+  /** When the photo was taken, as a UTC ISO 8601 date-time, or null. */
+  takenAt: string | null; location: string;
+  width: number; height: number; mimeType: string;
+  /** When the image was uploaded to Parallax, as a UTC ISO 8601 date-time. */
+  createdAt: string; updatedAt: string; url: string;
+};
+/** An image folder the Editor has shared with this application. Pass `id` to `folderImages()`. */
+export type SharedFolder = { id: string; name: string };
+export type FolderImagePage = {
+  items: PublicImage[]; total: number; limit: number; offset: number; hasMore: boolean;
+  page: number; totalPages: number;
+};
+const imageFields = "id title alt description credit license licenseUrl takenAt location width height mimeType createdAt updatedAt url";
+
+/** Server-side client. Never bundle application credentials into browser JavaScript. */
+export class ParallaxClient {
+  private token?: { value: string; expiresAt: number };
+  private renewing?: Promise<string>;
+  constructor(private options: { url: string; clientId: string; clientSecret: string; fetch?: typeof fetch; now?: () => number }) {
+    if (typeof window !== "undefined") throw new Error("ParallaxClient must run on your server.");
+    options.url = options.url.replace(/\/$/, "");
+  }
+  private async accessToken() {
+    const now = this.options.now || Date.now;
+    if (this.token && this.token.expiresAt > now() + 60_000) return this.token.value;
+    if (this.renewing) return this.renewing;
+    this.renewing = (async () => {
+      const response = await (this.options.fetch || fetch)(`${this.options.url}/api/auth/oauth2/token`, {
+        method: "POST", cache: "no-store", headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          Authorization: `Basic ${Buffer.from(`${encodeURIComponent(this.options.clientId)}:${encodeURIComponent(this.options.clientSecret)}`).toString("base64")}`,
+        },
+        body: new URLSearchParams({ grant_type: "client_credentials", scope: "content:read", resource: `${this.options.url}/api/graphql` }),
+      });
+      if (!response.ok) throw new Error(`Unable to obtain an access token (${response.status}). Check application credentials.`);
+      const body = await response.json();
+      if (typeof body.access_token !== "string" || !(body.expires_in > 0)) throw new Error("Invalid token response.");
+      this.token = { value: body.access_token, expiresAt: now() + body.expires_in * 1000 };
+      return this.token.value;
+    })();
+    try { return await this.renewing; } finally { this.renewing = undefined; }
+  }
+  /** Fresh reads use the collection's saved order; consumer caches remain caller-owned. */
+  async collectionArticles(options: { collectionId: string; tag?: string; page?: number; pageSize?: number }): Promise<CollectionArticlePage> {
+    const page = options.page ?? 1, limit = options.pageSize ?? 24;
+    if (!Number.isSafeInteger(page) || page < 1) throw new Error("Page must be a positive integer.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Page size must be an integer from 1 to 100.");
+    const offset = (page - 1) * limit;
+    if (offset > 1_000_000) throw new Error("Offset exceeds the server limit of 1,000,000.");
+    const { articles } = await this.query<{ articles: Omit<CollectionArticlePage, "page" | "totalPages"> }>(
+      `query($collectionId:ID!,$tag:String,$limit:Int!,$offset:Int!){articles(collectionId:$collectionId,tag:$tag,limit:$limit,offset:$offset){total limit offset hasMore items{id applicationId collectionId title slug description excerpt author tags publishedAt createdAt updatedAt coverImage{url alt}}}}`,
+      { collectionId: options.collectionId, tag: options.tag ?? "", limit, offset },
+    );
+    return { ...articles, page, totalPages: Math.ceil(articles.total / articles.limit) };
+  }
+  /**
+   * One published article by its slug within an application, or null when it
+   * does not exist or is not published. `content` is Markdown; see `Article`
+   * for how pictures and their captions are written.
+   */
+  async article(options: { applicationId: string; slug: string }): Promise<Article | null> {
+    if (!options?.applicationId) throw new Error("article() needs applicationId: the application's ID from Applications in the CMS, not its client ID.");
+    if (!options.slug) throw new Error("article() needs the article's slug.");
+    const { article } = await this.query<{ article: Article | null }>(
+      `query($applicationId:ID!,$slug:String!){article(applicationId:$applicationId,slug:$slug){id applicationId collectionId title slug description excerpt author tags content seoTitle seoDescription seoTags publishedAt createdAt updatedAt coverImage{url alt width height} socialImage{url alt width height}}}`,
+      { applicationId: options.applicationId, slug: options.slug },
+    );
+    return article;
+  }
+  /**
+   * Published events ordered by event time, not publication time. `upcoming`
+   * (soonest first) includes events still under way; `past` and `all` list the
+   * latest first. Pass `direction` to override that order.
+   */
+  async events(options: { applicationId?: string; when?: "upcoming" | "past" | "all"; direction?: "asc" | "desc"; tag?: string; page?: number; pageSize?: number } = {}): Promise<EventPage> {
+    const page = options.page ?? 1, limit = options.pageSize ?? 24;
+    if (!Number.isSafeInteger(page) || page < 1) throw new Error("Page must be a positive integer.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Page size must be an integer from 1 to 100.");
+    const offset = (page - 1) * limit;
+    if (offset > 1_000_000) throw new Error("Offset exceeds the server limit of 1,000,000.");
+    const { events } = await this.query<{ events: Omit<EventPage, "page" | "totalPages"> }>(
+      `query($applicationId:ID,$when:EventWindow,$direction:SortDirection,$tag:String,$limit:Int!,$offset:Int!){events(applicationId:$applicationId,when:$when,direction:$direction,tag:$tag,limit:$limit,offset:$offset){total limit offset hasMore items{id applicationId title slug description excerpt author tags startsAt endsAt timezone allDay registrationUrl venue{name address city region postalCode} publishedAt createdAt updatedAt coverImage{url alt width height}}}}`,
+      { applicationId: options.applicationId ?? null, when: (options.when ?? "all").toUpperCase(), direction: options.direction?.toUpperCase() ?? null, tag: options.tag ?? "", limit, offset },
+    );
+    return { ...events, page, totalPages: Math.ceil(events.total / events.limit) };
+  }
+  /**
+   * One published event by its slug within an application, or null when it
+   * does not exist or is not published. `content` is Markdown, as in `article()`.
+   */
+  async event(options: { applicationId: string; slug: string }): Promise<CmsEventDetail | null> {
+    if (!options?.applicationId) throw new Error("event() needs applicationId: the application's ID from Applications in the CMS, not its client ID.");
+    if (!options.slug) throw new Error("event() needs the event's slug.");
+    const { event } = await this.query<{ event: CmsEventDetail | null }>(
+      `query($applicationId:ID!,$slug:String!){event(applicationId:$applicationId,slug:$slug){id applicationId title slug description excerpt author tags content seoTitle seoDescription seoTags startsAt endsAt timezone allDay registrationUrl venue{name address city region postalCode} publishedAt createdAt updatedAt coverImage{url alt width height} socialImage{url alt width height}}}`,
+      { applicationId: options.applicationId, slug: options.slug },
+    );
+    return event;
+  }
+  /**
+   * A collection by its slug within an application, or null when there is
+   * none. Use the returned `id` with `collectionArticles()`, so your site can
+   * keep a readable slug in its config instead of an ID.
+   */
+  async collection(options: { applicationId: string; slug: string }): Promise<Collection | null> {
+    if (!options?.applicationId) throw new Error("collection() needs applicationId: the application's ID from Applications in the CMS, not its client ID.");
+    if (!options.slug) throw new Error("collection() needs the collection's slug.");
+    const { collection } = await this.query<{ collection: Collection | null }>(
+      `query($applicationId:ID!,$slug:String!){collection(applicationId:$applicationId,slug:$slug){id applicationId name slug}}`,
+      { applicationId: options.applicationId, slug: options.slug },
+    );
+    return collection;
+  }
+  /**
+   * Metadata for up to 100 images by id, in request order. Each entry is null
+   * unless the image is a public image of this credential's content owner, so
+   * private, trashed, other owners' and unknown ids are indistinguishable.
+   */
+  async images(ids: string[]): Promise<(PublicImage | null)[]> {
+    if (!Array.isArray(ids) || ids.length > 100) throw new Error("Request at most 100 images at a time.");
+    if (!ids.length) return [];
+    const { imagesByIds } = await this.query<{ imagesByIds: (PublicImage | null)[] }>(
+      `query($ids:[ID!]!){imagesByIds(ids:$ids){${imageFields}}}`,
+      { ids },
+    );
+    return imagesByIds;
+  }
+  /**
+   * The image folders the Editor has shared with this application, by name.
+   * In the CMS, an Editor shares a folder from Media: open the folder and
+   * choose "Share with websites".
+   */
+  async sharedFolders(): Promise<SharedFolder[]> {
+    const { sharedImageFolders } = await this.query<{ sharedImageFolders: SharedFolder[] }>(`{sharedImageFolders{id name}}`);
+    return sharedImageFolders;
+  }
+  /**
+   * The public images in a folder shared with this application, newest first
+   * by `takenAt` (images without one sort by `createdAt`). Pass the folder's
+   * `folderId`, or its `folder` name (matched ignoring case, one extra
+   * request). Private and trashed images never appear. A `folderId` that is
+   * not shared with this application gives an empty page.
+   */
+  async folderImages(options: { folderId?: string; folder?: string; page?: number; pageSize?: number }): Promise<FolderImagePage> {
+    if (!options?.folderId && !options?.folder) throw new Error("folderImages() needs folderId, or the folder's name as folder. sharedFolders() lists the folders shared with this application.");
+    const page = options.page ?? 1, limit = options.pageSize ?? 24;
+    if (!Number.isSafeInteger(page) || page < 1) throw new Error("Page must be a positive integer.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Page size must be an integer from 1 to 100.");
+    const offset = (page - 1) * limit;
+    if (offset > 1_000_000) throw new Error("Offset exceeds the server limit of 1,000,000.");
+    let folderId = options.folderId;
+    if (!folderId) {
+      const name = options.folder!.trim().toLowerCase();
+      const found = (await this.sharedFolders()).find(folder => folder.name.toLowerCase() === name);
+      if (!found) throw new Error(`No folder named "${options.folder}" is shared with this application. In the CMS, open the folder in Media and choose "Share with websites", or check the name.`);
+      folderId = found.id;
+    }
+    const { folderImages } = await this.query<{ folderImages: Omit<FolderImagePage, "page" | "totalPages"> }>(
+      `query($folderId:ID!,$limit:Int!,$offset:Int!){folderImages(folderId:$folderId,limit:$limit,offset:$offset){total limit offset hasMore items{${imageFields}}}}`,
+      { folderId, limit, offset },
+    );
+    return { ...folderImages, page, totalPages: Math.ceil(folderImages.total / folderImages.limit) };
+  }
+  async query<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await this.accessToken();
+      const response = await (this.options.fetch || fetch)(`${this.options.url}/api/graphql`, {
+        method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ query, variables }),
+      });
+      const body = await response.json();
+      if (attempt === 0 && (response.status === 401 || body.errors?.some((e: { extensions?: {code?: string} }) => e.extensions?.code === "UNAUTHENTICATED"))) { this.token = undefined; continue; }
+      if (body.errors?.length) throw new Error(body.errors.map((e: {message: string}) => e.message).join("; "));
+      if (!response.ok) throw new Error(`Content request failed (${response.status}).`);
+      return body.data as T;
+    }
+    throw new Error("Authentication failed.");
+  }
+}

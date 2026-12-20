@@ -1,0 +1,115 @@
+# The part of the Parallax CMS GraphQL schema that a website reads with its
+# application credentials (scope content:read). Types and fields here match the
+# CMS schema; the CMS has more fields and operations that websites can't use, and
+# they are left out on purpose.
+#
+# test/client.test.ts checks every query the client sends against this file.
+# The CMS repository checks the same queries against its full schema, so a CMS
+# change that breaks the client fails there before it ships.
+#
+# Application credentials cannot introspect the schema, so this file is also the
+# reference for writing your own query<T>() calls.
+
+type Image {
+  id: ID!
+  title: String!
+  description: String!
+  alt: String!
+  tags: [String!]!
+  license: String!
+  credit: String!
+  licenseUrl: String!
+  takenAt: String
+  location: String!
+  mimeType: String!
+  width: Int!
+  height: Int!
+  createdAt: String!
+  updatedAt: String!
+  url: String!
+}
+
+type Article {
+  applicationId: ID!
+  collectionId: ID
+  id: ID!
+  title: String!
+  description: String!
+  excerpt: String!
+  slug: String!
+  content: String!
+  author: String!
+  coverImageId: ID
+  socialImageId: ID
+  coverImage: Image
+  socialImage: Image
+  seoTitle: String!
+  seoDescription: String!
+  seoTags: [String!]!
+  tags: [String!]!
+  publishedAt: String
+  createdAt: String!
+  updatedAt: String!
+  event: EventDetails
+}
+
+type EventVenue { name: String!, address: String!, city: String!, region: String!, postalCode: String! }
+type EventDetails { startsAt: String!, endsAt: String, timezone: String!, allDay: Boolean!, venue: EventVenue!, registrationUrl: String! }
+
+type Event {
+  applicationId: ID!
+  id: ID!
+  title: String!
+  description: String!
+  excerpt: String!
+  slug: String!
+  content: String!
+  author: String!
+  coverImageId: ID
+  socialImageId: ID
+  coverImage: Image
+  socialImage: Image
+  seoTitle: String!
+  seoDescription: String!
+  seoTags: [String!]!
+  tags: [String!]!
+  publishedAt: String
+  createdAt: String!
+  updatedAt: String!
+  startsAt: String!
+  endsAt: String
+  timezone: String!
+  allDay: Boolean!
+  venue: EventVenue!
+  registrationUrl: String!
+}
+
+type ArticlePage { items: [Article!]!, total: Int!, limit: Int!, offset: Int!, hasMore: Boolean! }
+type EventPage { items: [Event!]!, total: Int!, limit: Int!, offset: Int!, hasMore: Boolean! }
+enum EventWindow { UPCOMING PAST ALL }
+enum SortDirection { ASC DESC }
+
+type Collection { id: ID!, applicationId: ID!, name: String!, slug: String! }
+
+"A folder shared with the calling website. Use its id with folderImages."
+type SharedImageFolder { id: ID!, name: String! }
+type FolderImagePage { items: [Image!]!, total: Int!, limit: Int!, offset: Int!, hasMore: Boolean! }
+
+type Query {
+  "Published articles of the credential's owner. 1-100 per page; offset at most 1,000,000."
+  articles(applicationId: ID, collectionId: ID, tag: String, standalone: Boolean, limit: Int, offset: Int): ArticlePage!
+  "One published article, by id, or by applicationId and slug."
+  article(id: ID, slug: String, applicationId: ID): Article
+  "Published events, ordered by when they happen."
+  events(applicationId: ID, when: EventWindow, direction: SortDirection, tag: String, limit: Int, offset: Int): EventPage!
+  "One published event, by id, or by applicationId and slug."
+  event(id: ID, slug: String, applicationId: ID): Event
+  "A collection, by id, or by applicationId and slug."
+  collection(id: ID, applicationId: ID, slug: String): Collection
+  "Public images by id, in the order asked; null for any image that isn't public or isn't the owner's. At most 100 ids."
+  imagesByIds(ids: [ID!]!): [Image]!
+  "Image folders the Editor has shared with the calling website, by name."
+  sharedImageFolders: [SharedImageFolder!]!
+  "Public images in a folder shared with the calling website, newest first by takenAt (createdAt when it has none). 1-100 per page. A folder that is not shared with you, or does not exist, is an empty page."
+  folderImages(folderId: ID!, limit: Int, offset: Int): FolderImagePage!
+}
