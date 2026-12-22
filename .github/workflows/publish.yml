@@ -17,6 +17,9 @@ on:
   # Retry by hand, for example after npm was down. Runs only on main.
   workflow_dispatch:
 
+# Each job gets only what it needs. Code from npm dependencies runs only in the
+# test and build jobs, which can neither sign in to npm nor write to this
+# repository; the jobs that can do that install no dependencies.
 permissions:
   contents: read
 
@@ -25,16 +28,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Test, build, stage and draft the release
+  plan:
+    name: Find what needs doing
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
-      # Drafts the v<version> GitHub release.
+      # Draft releases are visible only with write access.
       contents: write
-      # npm trusted publishing (OIDC) and provenance.
-      id-token: write
+    outputs:
+      stage: ${{ steps.plan.outputs.stage }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,7 +48,6 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-          registry-url: https://registry.npmjs.org
       - name: Find what needs doing
         id: plan
         env:
@@ -64,17 +68,67 @@ jobs:
             stage=true
           fi
           echo "stage=$stage" >> "$GITHUB_OUTPUT"
-      - name: Install dependencies
-        if: steps.plan.outputs.stage == 'true'
-        run: npm ci
-      - name: Type-check and test
-        if: steps.plan.outputs.stage == 'true'
-        run: npm run typecheck && npm test
-      - name: Build
-        if: steps.plan.outputs.stage == 'true'
-        run: npm run build
+
+  test:
+    name: Type-check and test
+    needs: plan
+    if: needs.plan.outputs.stage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.stage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  stage:
+    name: Stage on npm
+    needs: [plan, test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # npm trusted publishing (OIDC) and provenance.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
       - name: Check npm accepts this workflow as a trusted publisher
-        if: steps.plan.outputs.stage == 'true'
         # Asks npm for a publish token the same way `npm stage publish` does, so a
         # trusted-publisher mismatch fails here with npm's own reason instead
         # of a bare 404 from the upload. The token itself is never printed.
@@ -92,7 +146,6 @@ jobs:
           rm -f exchange.json
           echo "npm accepts this workflow as a trusted publisher."
       - name: Stage on npm
-        if: steps.plan.outputs.stage == 'true'
         # npm signs in with the job's OIDC token through the package's trusted
         # publisher on npmjs.com; no npm token is stored. That publisher allows
         # staging only, so a plain `npm publish` is refused. npm only adds
@@ -101,18 +154,30 @@ jobs:
         env:
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
-          npm install --global npm@11
+          npm install --global --ignore-scripts npm@11.21.3
           provenance=--provenance
           if [ "$REPOSITORY_PRIVATE" = "true" ]; then provenance=--no-provenance; fi
-          npm stage publish dist --access public "$provenance"
+          npm stage publish ./dist --ignore-scripts --access public "$provenance"
+
+  release:
+    name: Draft the GitHub release
+    needs: [plan, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Drafts the v<version> GitHub release.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Draft the GitHub release
-        if: steps.plan.outputs.stage == 'true'
         # Release notes are the version's CHANGELOG.md section. A draft creates
         # no tag; publishing it after the npm approval tags this commit.
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.plan.outputs.version }}
-          TAG: ${{ steps.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
           awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' CHANGELOG.md > notes.md
           printf '\nInstall: `npm install @nodak-tech/parallax-client@%s`\n' "$VERSION" >> notes.md
