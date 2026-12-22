@@ -2,11 +2,16 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.3.0 (2026-12-21)
+
+- **Breaking:** `new ParallaxClient()` now refuses an `http://` address, so your client secret and tokens are never sent unencrypted. `http://localhost`, `http://127.0.0.1` and `http://[::1]` still work for local development. If you use `http://` for any other host, including one on a private network, serve it over `https://` before you upgrade.
+- A missing or malformed `url` now gives an error that says so, instead of a `TypeError`.
+
 ## 0.2.2 (2026-12-21)
 
 The package is now named `@nodak-tech/parallax-cms-client`, the same as its repository. No changes to the client itself.
 
-Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which gets no more releases. To move, run `npm uninstall @nodak-tech/parallax-client && npm install @nodak-tech/parallax-cms-client` and change the package name in your imports.
+Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. To move, run `npm uninstall @nodak-tech/parallax-client && npm install @nodak-tech/parallax-cms-client` and change the package name in your imports.
 
 ## 0.2.1 (2026-12-20)
 

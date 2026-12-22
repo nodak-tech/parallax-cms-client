@@ -170,3 +170,27 @@ test("folderImages() pages a shared folder by id, or finds it by name first",asy
   for(const options of [{page:0},{pageSize:101},{page:1_000_002,pageSize:1}])await assert.rejects(client.folderImages({folderId:"f",...options}),/Page must|Page size must|Offset exceeds/);
   assert.equal(requests.length,before);
 });
+
+test("changing the options object later does not change the checked CMS address",async()=>{
+  const requested:string[]=[];
+  const options={url:"https://cms.example/",clientId:"test",clientSecret:"secret",fetch:(async(url)=>{
+    requested.push(String(url));
+    return Response.json(String(url).endsWith("/token")?{access_token:"fixture-token",expires_in:3600}:{data:{ok:true}});
+  }) as typeof fetch};
+  const client=new ParallaxClient(options);
+  assert.equal(options.url,"https://cms.example/","the caller's object is left alone");
+  options.url="http://cms.example";
+  await client.query("{ok}");
+  assert.deepEqual(requested,["https://cms.example/api/auth/oauth2/token","https://cms.example/api/graphql"]);
+});
+
+test("the CMS address must be https, or http on this machine, before any credential is sent",()=>{
+  let calls=0;
+  const create=(url:string)=>new ParallaxClient({url,clientId:"test",clientSecret:"secret",fetch:(async()=>{calls++;throw new Error("Unexpected network request");}) as typeof fetch});
+  for(const url of ["https://cms.example","https://cms.example/","HTTPS://cms.example:8443","http://localhost:3000","http://127.0.0.1:3000","http://[::1]:3000"]) assert.doesNotThrow(()=>create(url),url);
+  for(const url of ["http://cms.example","HTTP://cms.example","http://localhost.cms.example","http://localhost@cms.example","http://192.168.1.20:3000","http://0.0.0.0:3000","ftp://cms.example","localhost:3000"]) {
+    assert.throws(()=>create(url),/must start with https:\/\/.*localhost/,url);
+  }
+  for(const url of ["","cms.example","/cms",undefined as unknown as string]) assert.throws(()=>create(url),/missing or not a valid address/,String(url));
+  assert.equal(calls,0);
+});

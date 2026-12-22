@@ -63,13 +63,27 @@ export type FolderImagePage = {
 };
 const imageFields = "id title alt description credit license licenseUrl takenAt location width height mimeType createdAt updatedAt url";
 
-/** Server-side client. Never bundle application credentials into browser JavaScript. */
+const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+/** Every request carries the client secret or a token, so plain http is allowed only to this machine. */
+function requireSecureUrl(url: string) {
+  let parsed: URL;
+  try { parsed = new URL(url); } catch { throw new Error("The Parallax url is missing or not a valid address. Use the full address of your CMS, such as https://your-parallax-site.example."); }
+  if (parsed.protocol === "https:" || (parsed.protocol === "http:" && localHosts.has(parsed.hostname))) return;
+  throw new Error("The Parallax url must start with https:// so your credentials are never sent unencrypted. http:// works only for localhost, 127.0.0.1 and [::1].");
+}
+
+/**
+ * Server-side client. Never bundle application credentials into browser JavaScript.
+ * `url` must be an https address, or http on localhost for development.
+ */
 export class ParallaxClient {
   private token?: { value: string; expiresAt: number };
   private renewing?: Promise<string>;
   constructor(private options: { url: string; clientId: string; clientSecret: string; fetch?: typeof fetch; now?: () => number }) {
     if (typeof window !== "undefined") throw new Error("ParallaxClient must run on your server.");
-    options.url = options.url.replace(/\/$/, "");
+    requireSecureUrl(options.url);
+    // A copy, so changing the caller's object later cannot swap in an unchecked address.
+    this.options = { ...options, url: options.url.replace(/\/$/, "") };
   }
   private async accessToken() {
     const now = this.options.now || Date.now;
