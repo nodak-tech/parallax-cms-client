@@ -191,12 +191,13 @@ if (photo) {
 }
 ```
 
-Each result has `id`, `title`, `alt`, `description`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt` and `url`.
+Each result has `id`, `title`, `alt`, `description`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `camera`, `lens`, `latitude`, `longitude`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt` and `url`.
 
 Things to know:
 
 - An entry is `null` when the image is private, in the trash, someone else's, or unknown. You cannot tell which, so always keep a fallback.
-- `credit`, `license`, `licenseUrl` and `location` are empty strings when not set. `takenAt` is a UTC date-time or `null`.
+- `credit`, `license`, `licenseUrl`, `location`, `camera` and `lens` are empty strings when not set. `takenAt` is a UTC date-time or `null`.
+- `latitude` and `longitude` are the photo's GPS position in degrees. North and east are positive. Both are `null` unless the Editor ticked "Let websites read this GPS position" for the image.
 - Show every field as plain text, never as HTML or Markdown. An AI assistant connected to Parallax can write these fields.
 - Link the license only when `licenseUrl` is set. It is always an `http` or `https` link.
 - `width` and `height` are the stored size. Parallax keeps photos up to 6,144 px on the long side, so a `url` can be several MB. Pass the size to your `<img>` and scale it down with CSS or an image optimizer.
@@ -298,7 +299,7 @@ The package ships its types and this README, so `node_modules/@nodak-tech/parall
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.3.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.4.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

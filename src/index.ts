@@ -51,6 +51,14 @@ export type PublicImage = {
   licenseUrl: string;
   /** When the photo was taken, as a UTC ISO 8601 date-time, or null. */
   takenAt: string | null; location: string;
+  /** The camera and lens that took the photo, as the Editor saved them; empty when not set. */
+  camera: string; lens: string;
+  /**
+   * The photo's GPS position in degrees. North and east are positive.
+   * Both are null unless the Editor ticked "Let websites read this GPS
+   * position" for the image.
+   */
+  latitude: number | null; longitude: number | null;
   width: number; height: number; mimeType: string;
   /** When the image was uploaded to Parallax, as a UTC ISO 8601 date-time. */
   createdAt: string; updatedAt: string; url: string;
@@ -61,7 +69,7 @@ export type FolderImagePage = {
   items: PublicImage[]; total: number; limit: number; offset: number; hasMore: boolean;
   page: number; totalPages: number;
 };
-const imageFields = "id title alt description credit license licenseUrl takenAt location width height mimeType createdAt updatedAt url";
+const imageFields = "id title alt description credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url";
 
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** Every request carries the client secret or a token, so plain http is allowed only to this machine. */

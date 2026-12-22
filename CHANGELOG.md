@@ -2,6 +2,12 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.4.0 (2026-12-22)
+
+- `PublicImage` now includes `camera`, `lens`, `latitude` and `longitude`, so `images()` and `folderImages()` return them. Parallax now keeps these from an uploaded photo when the Editor chooses to save them. `camera` and `lens` are empty strings when not set; `latitude` and `longitude` are degrees, or both `null`.
+- A GPS position can be a private place, so the Editor decides per image whether websites can read it. `latitude` and `longitude` are `null` unless they ticked "Let websites read this GPS position" for that image.
+- Needs a Parallax CMS that has these fields. The hosted CMS does. If you run your own, update it before you upgrade, or image queries fail with "Cannot query field".
+
 ## 0.3.0 (2026-12-21)
 
 - **Breaking:** `new ParallaxClient()` now refuses an `http://` address, so your client secret and tokens are never sent unencrypted. `http://localhost`, `http://127.0.0.1` and `http://[::1]` still work for local development. If you use `http://` for any other host, including one on a private network, serve it over `https://` before you upgrade.
