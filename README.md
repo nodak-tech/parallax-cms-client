@@ -153,12 +153,13 @@ Things to know:
 ![Players line up for the anthem](/media/0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b "The Warriors before the home opener")
 ```
 
-Put `CMS_URL` in front of `/media/` addresses when you render. Most Markdown renderers show a title only as a tooltip. `rehypeImageCaptions` turns a captioned picture that stands alone in its paragraph into a `<figure>` with a visible `<figcaption>`:
+Put `CMS_URL` in front of `/media/` addresses when you render, and ask for a width with `sizedMediaUrl()` so readers do not download the full-size photo (see [Image sizes](#image-sizes)). Most Markdown renderers show a title only as a tooltip. `rehypeImageCaptions` turns a captioned picture that stands alone in its paragraph into a `<figure>` with a visible `<figcaption>`:
 
 ```tsx
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rehypeImageCaptions } from "@nodak-tech/parallax-cms-client/captions";
+import { sizedMediaUrl } from "@nodak-tech/parallax-cms-client/images";
 
 export function Body({ content }: { content: string }) {
   return (
@@ -166,7 +167,7 @@ export function Body({ content }: { content: string }) {
       remarkPlugins={[remarkGfm]}
       rehypePlugins={[rehypeImageCaptions]}
       skipHtml
-      urlTransform={url => (url.startsWith("/media/") ? `${process.env.CMS_URL}${url}` : url)}
+      urlTransform={url => (url.startsWith("/media/") ? `${process.env.CMS_URL}${sizedMediaUrl(url, 1024)}` : url)}
     >
       {content}
     </ReactMarkdown>
@@ -180,7 +181,7 @@ With another renderer, read the image title and show it as plain text under the 
 
 ## Image details
 
-Read alt text, credits and sizes from Parallax instead of copying them into your code:
+Read alt text, credits and dimensions from Parallax instead of copying them into your code:
 
 ```ts
 const [photo] = await cms.images(["0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b"]);
@@ -191,7 +192,7 @@ if (photo) {
 }
 ```
 
-Each result has `id`, `title`, `alt`, `description`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `camera`, `lens`, `latitude`, `longitude`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt` and `url`.
+Each result has `id`, `title`, `alt`, `description`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `camera`, `lens`, `latitude`, `longitude`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt`, `url` and `sizes`.
 
 Things to know:
 
@@ -200,8 +201,63 @@ Things to know:
 - `latitude` and `longitude` are the photo's GPS position in degrees. North and east are positive. Both are `null` unless the Editor ticked "Let websites read this GPS position" for the image.
 - Show every field as plain text, never as HTML or Markdown. An AI assistant connected to Parallax can write these fields.
 - Link the license only when `licenseUrl` is set. It is always an `http` or `https` link.
-- `width` and `height` are the stored size. Parallax keeps photos up to 6,144 px on the long side, so a `url` can be several MB. Pass the size to your `<img>` and scale it down with CSS or an image optimizer.
+- `url`, `width` and `height` are the full-size image. Parallax keeps photos up to 6,144 px on the long side, so a `url` can be several MB. Show one of the smaller `sizes` instead, as [Image sizes](#image-sizes) explains.
 - Read image details when you build or refresh a page, not on every request.
+
+## Image sizes
+
+Parallax keeps each photo at full size and stores smaller WebP copies beside it: 480, 1024 and 2048 pixels wide, whichever are narrower than the photo. Copies are never cropped and never enlarged. Every image and every `coverImage` and `socialImage` lists its copies as `sizes`, narrowest first:
+
+```ts
+const [photo] = await cms.images(["0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b"]);
+// photo.url    https://cms.example/media/0f8c5e1a-...          5568 x 3712, about 3 MB
+// photo.sizes  [{ width: 480,  height: 320,  url: "https://cms.example/media/0f8c5e1a-.../480" },
+//               { width: 1024, height: 683,  url: "https://cms.example/media/0f8c5e1a-.../1024" },
+//               { width: 2048, height: 1365, url: "https://cms.example/media/0f8c5e1a-.../2048" }]
+```
+
+Let the browser choose with `sizedSource()`. Tell it how wide the picture is drawn, written as the HTML `sizes` attribute, and spread the result into your `<img>`:
+
+```tsx
+import { sizedSource, sizedUrl, type CollectionArticle } from "@nodak-tech/parallax-cms-client";
+
+export function ArticleCard({ article }: { article: CollectionArticle }) {
+  const cover = article.coverImage;
+  return (
+    <a href={`/news/${article.slug}`}>
+      {cover && (
+        <img
+          {...sizedSource(cover, "(min-width: 900px) 33vw, 100vw")}
+          alt={cover.alt}
+          width={cover.width}
+          height={cover.height}
+          loading="lazy"
+        />
+      )}
+      <h3>{article.title}</h3>
+    </a>
+  );
+}
+
+// One fixed size, for example a 96 px avatar or an email:
+export const thumbnail = (cover: NonNullable<CollectionArticle["coverImage"]>) => sizedUrl(cover, 96);
+```
+
+| Helper | Use it for |
+| --- | --- |
+| `sizedSource(image, shown)` | `src`, `srcSet` and `sizes` for an `<img>`. `shown` is how wide the picture is drawn, such as `"100vw"` or `"320px"`. |
+| `sizedUrl(image, width)` | One address for a picture drawn `width` CSS pixels wide. It picks a copy twice that wide, so it stays sharp on phones and laptops. |
+| `sizedMediaUrl(url, width)` | Adds a width to a `/media/{id}` address when you have no image object: pictures inside `content`, or the source for an image optimizer. |
+
+Things to know:
+
+- A size address is the image's address with a width on the end: `/media/{id}/1024`. You can ask for any width from 1 to 99999. Parallax answers with the narrowest copy at least that wide, or the full image when there is none, so a link never breaks.
+- `sizes` holds only the copies. An image 480 px wide or narrower has none, and `sizes` is empty. The helpers then give you `url`.
+- The helpers never choose a full-size image wider than 2048 px. If you need it, for a download link for example, use `url`.
+- A copy keeps the shape of the photo. Crop with CSS, such as `object-fit: cover`.
+- A size address follows the same rules as `url`: it works only while the image is public.
+- If you use an image optimizer such as `next/image`, give it the 2048 copy, `sizedMediaUrl(image.url, 2048)`, not `url`. The optimizer then downloads a few hundred KB from Parallax instead of several MB each time it makes a size.
+- The helpers are also at `@nodak-tech/parallax-cms-client/images`, which has no client or credentials in it and is safe to import in browser code.
 
 ## Photo galleries from a shared folder
 
@@ -210,7 +266,7 @@ An editor can share an image folder with your application, and your site lists w
 ```ts
 const archive = await cms.folderImages({ folder: "Mission Archive", pageSize: 100 });
 
-for (const photo of archive.items) console.log(photo.url, photo.alt);
+for (const photo of archive.items) console.log(photo.sizes[0]?.url ?? photo.url, photo.alt);
 
 // Or keep the folder's id, which saves one request:
 const folders = await cms.sharedFolders(); // [{ id, name }]
@@ -284,22 +340,23 @@ An expired token is renewed and the request is retried once for you.
 
 If you are an assistant adding Parallax to a website, follow these rules:
 
-1. **Server only.** Import `ParallaxClient` only in server code: route handlers, server components, loaders, build scripts. It throws in a browser. Only `@nodak-tech/parallax-cms-client/captions` is safe in client code.
+1. **Server only.** Import `ParallaxClient` only in server code: route handlers, server components, loaders, build scripts. It throws in a browser. Only `@nodak-tech/parallax-cms-client/captions` and `@nodak-tech/parallax-cms-client/images` are safe in client code.
 2. **Never write a secret into a file.** Read all four values from the environment. Do not ask the user to paste `CMS_CLIENT_SECRET` into the chat. Tell them to add it to their own `.env` or hosting settings, and check that `.env` is in `.gitignore`.
 3. **Do not expose the values to the browser.** No `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` prefix on any of them.
 4. **Create one client per server process** and reuse it, so the token is shared.
 5. **Handle `null`.** `article()`, `event()` and `collection()` return `null` for anything not published. Show a 404 page. Entries from `images()` can be `null` too.
 6. **Treat content as untrusted.** Render `content` with a Markdown renderer that skips raw HTML (`skipHtml` in react-markdown) or sanitizes its output. Render every other field as plain text.
-7. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
-8. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
-9. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-10. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
+7. **Show smaller image sizes.** Never put an image's `url` straight into an `<img>`: it is the full-size photo. Use `sizedSource()` or `sizedUrl()` for images and covers, and `sizedMediaUrl()` for pictures in `content`. See [Image sizes](#image-sizes).
+8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
+9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
+10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
+11. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.4.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.5.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

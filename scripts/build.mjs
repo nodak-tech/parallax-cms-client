@@ -1,5 +1,5 @@
-// Builds the publishable package: compiled ESM and type declarations for `.`
-// and `./captions`, no source maps, plus a package.json carrying the published
+// Builds the publishable package: compiled ESM and type declarations for `.`,
+// `./captions` and `./images`, no source maps, plus a package.json carrying the published
 // name. The repository's own package.json points at the TypeScript source for
 // the tests; this output is the only thing published.
 //
@@ -56,7 +56,7 @@ export function buildClient(outDir = join(packageDir, "dist")) {
     keywords: ["parallax", "cms", "headless-cms", "graphql", "client"],
     sideEffects: false,
     engines: { node: ">=20" },
-    exports: { ".": entry("index"), "./captions": entry("captions"), "./package.json": "./package.json" },
+    exports: { ".": entry("index"), "./captions": entry("captions"), "./images": entry("images"), "./package.json": "./package.json" },
     types: "./index.d.ts",
     // npm checks this against the publishing workflow's repository for trusted
     // publishing and provenance, so it must name this repository exactly.

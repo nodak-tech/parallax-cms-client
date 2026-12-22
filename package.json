@@ -1,13 +1,14 @@
 {
   "name": "@nodak-tech/parallax-cms-client",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Server-side client for reading published Parallax CMS content.",
   "private": true,
   "license": "MIT",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./captions": "./src/captions.ts"
+    "./captions": "./src/captions.ts",
+    "./images": "./src/images.ts"
   },
   "engines": {
     "node": ">=20"
