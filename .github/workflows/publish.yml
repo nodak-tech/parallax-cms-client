@@ -1,6 +1,6 @@
 name: Publish
 
-# Stages @nodak-tech/parallax-client on the public npm registry whenever main
+# Stages @nodak-tech/parallax-cms-client on the public npm registry whenever main
 # has a version that npm doesn't, and drafts the GitHub release v<version>.
 # Nothing is public until a maintainer approves the staged version on npmjs.com
 # with two-factor authentication, so neither this workflow nor a push to main
@@ -58,12 +58,12 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           stage=false
-          if npm view "@nodak-tech/parallax-client@$version" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
-            echo "@nodak-tech/parallax-client@$version is already on npm." >> "$GITHUB_STEP_SUMMARY"
+          if npm view "@nodak-tech/parallax-cms-client@$version" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "@nodak-tech/parallax-cms-client@$version is already on npm." >> "$GITHUB_STEP_SUMMARY"
           elif gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # The release is drafted right after staging, so it marks a version
             # that is waiting for approval.
-            echo "@nodak-tech/parallax-client@$version is already staged: approve it on npmjs.com. To stage it again, reject it there, delete the draft release $tag and rerun this workflow." >> "$GITHUB_STEP_SUMMARY"
+            echo "@nodak-tech/parallax-cms-client@$version is already staged: approve it on npmjs.com. To stage it again, reject it there, delete the draft release $tag and rerun this workflow." >> "$GITHUB_STEP_SUMMARY"
           else
             stage=true
           fi
@@ -137,9 +137,9 @@ jobs:
             "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).value')"
           status="$(curl -sS -o exchange.json -w '%{http_code}' -X POST \
             -H "Authorization: Bearer $id_token" \
-            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@nodak-tech%2fparallax-client")"
+            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@nodak-tech%2fparallax-cms-client")"
           if [ "$status" != "201" ] && [ "$status" != "200" ]; then
-            echo "::error::npm refused this workflow as a trusted publisher (HTTP $status): $(cat exchange.json). On npmjs.com, open @nodak-tech/parallax-client, Settings, Trusted publishing, and check: GitHub Actions, organization nodak-tech, repository parallax-cms-client, workflow publish.yml, environment empty."
+            echo "::error::npm refused this workflow as a trusted publisher (HTTP $status): $(cat exchange.json). On npmjs.com, open @nodak-tech/parallax-cms-client, Settings, Trusted publishing, and check: GitHub Actions, organization nodak-tech, repository parallax-cms-client, workflow publish.yml, environment empty."
             rm -f exchange.json
             exit 1
           fi
@@ -180,7 +180,7 @@ jobs:
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
           awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' CHANGELOG.md > notes.md
-          printf '\nInstall: `npm install @nodak-tech/parallax-client@%s`\n' "$VERSION" >> notes.md
+          printf '\nInstall: `npm install @nodak-tech/parallax-cms-client@%s`\n' "$VERSION" >> notes.md
           gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md
           {
             echo "### $VERSION is staged, not public yet"

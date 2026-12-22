@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { ParallaxClient } from "@nodak-tech/parallax-client";
+import { ParallaxClient } from "@nodak-tech/parallax-cms-client";
 import { readFile } from "node:fs/promises";
 import { buildSchema, parse, validate } from "graphql";
 test("collection pages request saved order and tag-filtered counts for numbered pages or load more",async()=>{

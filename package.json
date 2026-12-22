@@ -1,6 +1,6 @@
 {
-  "name": "@nodak-tech/parallax-client",
-  "version": "0.2.1",
+  "name": "@nodak-tech/parallax-cms-client",
+  "version": "0.2.2",
   "description": "Server-side client for reading published Parallax CMS content.",
   "private": true,
   "license": "MIT",

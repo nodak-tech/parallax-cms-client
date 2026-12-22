@@ -11,7 +11,7 @@ Using an AI coding assistant? Point it at this README. The [rules for agents](#f
 ## Quick start
 
 ```sh
-npm install @nodak-tech/parallax-client
+npm install @nodak-tech/parallax-cms-client
 ```
 
 In Parallax, open **Applications** and connect an application. Save the client secret when it is shown, because it is shown only once. **Copy .env** on the application's card gives you the other three values.
@@ -25,7 +25,7 @@ CMS_CLIENT_SECRET=...
 ```
 
 ```ts
-import { ParallaxClient } from "@nodak-tech/parallax-client";
+import { ParallaxClient } from "@nodak-tech/parallax-cms-client";
 
 const cms = new ParallaxClient({
   url: process.env.CMS_URL!,
@@ -158,7 +158,7 @@ Put `CMS_URL` in front of `/media/` addresses when you render. Most Markdown ren
 ```tsx
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { rehypeImageCaptions } from "@nodak-tech/parallax-client/captions";
+import { rehypeImageCaptions } from "@nodak-tech/parallax-cms-client/captions";
 
 export function Body({ content }: { content: string }) {
   return (
@@ -281,7 +281,7 @@ An expired token is renewed and the request is retried once for you.
 
 If you are an assistant adding Parallax to a website, follow these rules:
 
-1. **Server only.** Import `ParallaxClient` only in server code: route handlers, server components, loaders, build scripts. It throws in a browser. Only `@nodak-tech/parallax-client/captions` is safe in client code.
+1. **Server only.** Import `ParallaxClient` only in server code: route handlers, server components, loaders, build scripts. It throws in a browser. Only `@nodak-tech/parallax-cms-client/captions` is safe in client code.
 2. **Never write a secret into a file.** Read all four values from the environment. Do not ask the user to paste `CMS_CLIENT_SECRET` into the chat. Tell them to add it to their own `.env` or hosting settings, and check that `.env` is in `.gitignore`.
 3. **Do not expose the values to the browser.** No `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` prefix on any of them.
 4. **Create one client per server process** and reuse it, so the token is shared.
@@ -292,11 +292,11 @@ If you are an assistant adding Parallax to a website, follow these rules:
 9. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
 10. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
-The package ships its types and this README, so `node_modules/@nodak-tech/parallax-client/README.md` and `index.d.ts` are available offline.
+The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.2.0` takes patches only. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.2.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
