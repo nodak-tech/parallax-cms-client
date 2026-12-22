@@ -41,7 +41,7 @@ const article = await cms.article({
 console.log(article?.title ?? "Not published yet");
 ```
 
-Create one client and reuse it. It keeps its token between calls.
+Create one client and reuse it. It keeps its token between calls. `CMS_URL` must be an `https://` address, except on localhost, so your credentials are never sent unencrypted.
 
 ## What you can read
 
@@ -266,6 +266,8 @@ Every method throws an `Error` whose message says what went wrong:
 | Message | What to do |
 | --- | --- |
 | `ParallaxClient must run on your server.` | It was imported in browser code. Move the call to the server. |
+| `The Parallax url must start with https:// ...` | Use the `https://` address of your CMS. `http://` works only on localhost, because every request carries your credentials. |
+| `The Parallax url is missing or not a valid address. ...` | Set `CMS_URL` to the full address, including `https://`. |
 | `Unable to obtain an access token (<status>). Check application credentials.` | Check `CMS_URL`, `CMS_CLIENT_ID` and `CMS_CLIENT_SECRET`. A revoked or regenerated secret also causes this. |
 | `article() needs applicationId: ...` | Pass the application's ID, not its client ID. |
 | `Page size must be an integer from 1 to 100.` | Fix `pageSize`. Nothing was sent. |
@@ -296,7 +298,7 @@ The package ships its types and this README, so `node_modules/@nodak-tech/parall
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.2.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.3.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
