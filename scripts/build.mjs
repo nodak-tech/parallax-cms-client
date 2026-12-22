@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const PUBLISHED_NAME = "@nodak-tech/parallax-client";
+export const PUBLISHED_NAME = "@nodak-tech/parallax-cms-client";
 export const REGISTRY = "https://registry.npmjs.org";
 export const LICENSE = "MIT";
 

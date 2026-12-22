@@ -9,7 +9,7 @@ export type CollectionArticle = {
  * One published article with its Markdown `content`. Pictures in `content`
  * are Markdown images whose URL is `/media/{imageId}` on the CMS, and a
  * picture's caption is the image title: `![Alt](/media/ID "Caption")`. Render
- * captions with `rehypeImageCaptions` from `@nodak-tech/parallax-client`.
+ * captions with `rehypeImageCaptions` from `@nodak-tech/parallax-cms-client`.
  */
 export type Article = CollectionArticle & {
   content: string; seoTitle: string; seoDescription: string; seoTags: string[];

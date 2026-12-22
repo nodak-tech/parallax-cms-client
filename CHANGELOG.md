@@ -1,6 +1,12 @@
 # Changelog
 
-`@nodak-tech/parallax-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
+`@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
+
+## 0.2.2 (2026-12-21)
+
+The package is now named `@nodak-tech/parallax-cms-client`, the same as its repository. No changes to the client itself.
+
+Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which gets no more releases. To move, run `npm uninstall @nodak-tech/parallax-client && npm install @nodak-tech/parallax-cms-client` and change the package name in your imports.
 
 ## 0.2.1 (2026-12-20)
 

@@ -7,7 +7,7 @@ import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import { visit } from "unist-util-visit";
-import { ParallaxClient, markdownImage, rehypeImageCaptions } from "@nodak-tech/parallax-client";
+import { ParallaxClient, markdownImage, rehypeImageCaptions } from "@nodak-tech/parallax-cms-client";
 
 const id = "0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b";
 const render = (markdown: string) => renderToStaticMarkup(createElement(ReactMarkdown, { remarkPlugins: [remarkGfm], rehypePlugins: [rehypeImageCaptions], skipHtml: true, children: markdown })).replace(/<link rel="preload"[^>]*\/>/g, "");

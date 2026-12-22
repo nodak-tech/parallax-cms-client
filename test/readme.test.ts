@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ParallaxClient } from "@nodak-tech/parallax-client";
+import { ParallaxClient } from "@nodak-tech/parallax-cms-client";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const readme = readFileSync(join(root, "README.md"), "utf8");
@@ -21,7 +21,7 @@ test("every TypeScript example in the README type-checks against the client", t 
     if (!blocks.length) continue;
     let code = blocks.map(block => block[2]).join("\n");
     if (!code.includes("new ParallaxClient(")) {
-      code = `import type { ParallaxClient } from "@nodak-tech/parallax-client";\ndeclare const cms: ParallaxClient;\n${code}`;
+      code = `import type { ParallaxClient } from "@nodak-tech/parallax-cms-client";\ndeclare const cms: ParallaxClient;\n${code}`;
     }
     const file = `example-${files.length}.${blocks.some(block => block[1] === "tsx") ? "tsx" : "ts"}`;
     writeFileSync(join(work, file), `${code}\nexport {};\n`);
