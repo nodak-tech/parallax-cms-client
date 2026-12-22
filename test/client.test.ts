@@ -80,7 +80,7 @@ test("image metadata lookup sends ids in order and keeps null entries",async()=>
   }) as typeof fetch});
   const result=await client.images(["a","b"]);
   assert.deepEqual(requests[0].variables,{ids:["a","b"]});
-  assert.match(requests[0].query,/imagesByIds\(ids:\$ids\)\{id title alt description credit license licenseUrl takenAt location width height mimeType createdAt updatedAt url\}/);
+  assert.match(requests[0].query,/imagesByIds\(ids:\$ids\)\{id title alt description credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url\}/);
   assert.equal(result[0]?.alt,"Deck");assert.equal(result[1],null);
 });
 
@@ -159,7 +159,7 @@ test("folderImages() pages a shared folder by id, or finds it by name first",asy
   const byId=await client.folderImages({folderId:"folder-1",page:2,pageSize:12});
   assert.deepEqual(requests[0].variables,{folderId:"folder-1",limit:12,offset:12});
   assert.match(requests[0].query,/folderImages\(folderId:\$folderId,limit:\$limit,offset:\$offset\)/);
-  assert.match(requests[0].query,/credit license licenseUrl takenAt location/);
+  assert.match(requests[0].query,/credit license licenseUrl takenAt location camera lens latitude longitude/);
   assert.equal(byId.page,2);assert.equal(byId.totalPages,3);assert.equal(byId.hasMore,true);
   await client.folderImages({folder:"  mission ARCHIVE "});
   assert.match(requests[1].query,/sharedImageFolders/);

@@ -21,6 +21,12 @@ type Image {
   licenseUrl: String!
   takenAt: String
   location: String!
+  "The camera and lens that took the photo, as the Editor saved them. Empty when not set."
+  camera: String!
+  lens: String!
+  "Where the photo was taken, in degrees (north and east positive). Both are set or both are null."
+  latitude: Float
+  longitude: Float
   mimeType: String!
   width: Int!
   height: Int!
