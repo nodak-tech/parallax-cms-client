@@ -54,10 +54,9 @@ export type PublicImage = {
   /** The camera and lens that took the photo, as the Editor saved them; empty when not set. */
   camera: string; lens: string;
   /**
-   * Where the photo was taken, in degrees (north and east are positive), or
-   * null. Both are set or both are null. A saved position is private to the
-   * Editor: you get one only for an image where they chose to let websites
-   * read it. Null otherwise, including when no position is saved.
+   * The photo's GPS position in degrees. North and east are positive.
+   * Both are null unless the Editor ticked "Let websites read this GPS
+   * position" for the image.
    */
   latitude: number | null; longitude: number | null;
   width: number; height: number; mimeType: string;
