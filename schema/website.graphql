@@ -24,7 +24,7 @@ type Image {
   "The camera and lens that took the photo, as the Editor saved them. Empty when not set."
   camera: String!
   lens: String!
-  "Where the photo was taken, in degrees (north and east positive). Both are set or both are null."
+  "Where the photo was taken, in degrees (north and east positive). Both are set or both are null. Null unless the Editor chose to let websites read this image's position."
   latitude: Float
   longitude: Float
   mimeType: String!

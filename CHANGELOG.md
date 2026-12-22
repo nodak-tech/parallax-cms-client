@@ -5,7 +5,7 @@
 ## 0.4.0 (2026-12-22)
 
 - `PublicImage` now includes `camera`, `lens`, `latitude` and `longitude`, so `images()` and `folderImages()` return them. Parallax now keeps these from an uploaded photo when the Editor chooses to save them. `camera` and `lens` are empty strings when not set; `latitude` and `longitude` are degrees, or both `null`.
-- A GPS position can be a private place. Show one only where your site means to show where a photo was taken.
+- A GPS position can be a private place, so the Editor decides per image whether websites can read it. `latitude` and `longitude` are `null` unless they ticked "Let websites read this position" for that image.
 - Needs a Parallax CMS that has these fields. The hosted CMS does. If you run your own, update it before you upgrade, or image queries fail with "Cannot query field".
 
 ## 0.3.0 (2026-12-21)

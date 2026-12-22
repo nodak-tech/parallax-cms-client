@@ -197,7 +197,7 @@ Things to know:
 
 - An entry is `null` when the image is private, in the trash, someone else's, or unknown. You cannot tell which, so always keep a fallback.
 - `credit`, `license`, `licenseUrl`, `location`, `camera` and `lens` are empty strings when not set. `takenAt` is a UTC date-time or `null`.
-- `latitude` and `longitude` are the GPS position in degrees (north and east are positive). Both are numbers or both are `null`. The Editor chooses whether to save a position, and it can be a private place, so show one only where your site means to show where a photo was taken.
+- `latitude` and `longitude` are the GPS position in degrees (north and east are positive). Both are numbers or both are `null`. A saved position is private to the Editor. You get one only for an image where the Editor ticked "Let websites read this position"; otherwise both are `null`, the same as an image with no position.
 - Show every field as plain text, never as HTML or Markdown. An AI assistant connected to Parallax can write these fields.
 - Link the license only when `licenseUrl` is set. It is always an `http` or `https` link.
 - `width` and `height` are the stored size. Parallax keeps photos up to 6,144 px on the long side, so a `url` can be several MB. Pass the size to your `<img>` and scale it down with CSS or an image optimizer.
