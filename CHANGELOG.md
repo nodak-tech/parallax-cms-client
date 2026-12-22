@@ -1,0 +1,26 @@
+# Changelog
+
+`@nodak-tech/parallax-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
+
+## 0.2.1 (2026-12-20)
+
+No changes to the client. It now lives in its own repository, [nodak-tech/parallax-cms-client](https://github.com/nodak-tech/parallax-cms-client), and the package's `repository`, `homepage` and `bugs` links point there. [`schema/website.graphql`](https://github.com/nodak-tech/parallax-cms-client/blob/main/schema/website.graphql) documents what application credentials can query.
+
+## 0.2.0 (2026-12-20)
+
+- `folderImages({ folderId | folder, page, pageSize })` lists the public images in an image folder the Editor has shared with your application, newest first by `takenAt`, as a `FolderImagePage`. Pass the folder's name as `folder` to look it up first.
+- `sharedFolders()` lists the folders shared with your application (`SharedFolder`).
+- `PublicImage` now includes `createdAt`, so `images()` returns it too.
+
+## 0.1.1 (2026-12-20)
+
+No changes to the client. The first version released by GitHub Actions through npm trusted publishing, with no stored npm token.
+
+## 0.1.0 (2026-12-18)
+
+First published version, on the public npm registry under the MIT license. The same code was briefly published privately to GitHub Packages under the same name; that package is retired.
+
+- `ParallaxClient`: `collectionArticles`, `article`, `events`, `images` and `query`, with token renewal and one retry on an expired token.
+- `event({ applicationId, slug })` reads one published event with its Markdown `content` and SEO fields (`CmsEventDetail`), and `collection({ applicationId, slug })` finds a collection's ID from its slug (`Collection`). Both return `null` when nothing is published under that slug.
+- `article()`, `event()` and `collection()` say which argument is missing before making a request.
+- `rehypeImageCaptions`, `markdownImage`, `markdownImageAlt`, `markdownImageTitle` and `imageCaption`, also importable from `./captions` alone.

@@ -1,0 +1,189 @@
+name: Publish
+
+# Stages @nodak-tech/parallax-client on the public npm registry whenever main
+# has a version that npm doesn't, and drafts the GitHub release v<version>.
+# Nothing is public until a maintainer approves the staged version on npmjs.com
+# with two-factor authentication, so neither this workflow nor a push to main
+# can release on its own. See README.md, Releasing.
+#
+# npm's trusted publisher is tied to this repository and this file name: keep
+# it publish.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - package.json
+      - .github/workflows/publish.yml
+  # Retry by hand, for example after npm was down. Runs only on main.
+  workflow_dispatch:
+
+# Each job gets only what it needs. Code from npm dependencies runs only in the
+# test and build jobs, which can neither sign in to npm nor write to this
+# repository; the jobs that can do that install no dependencies.
+permissions:
+  contents: read
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Find what needs doing
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Draft releases are visible only with write access.
+      contents: write
+    outputs:
+      stage: ${{ steps.plan.outputs.stage }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Find what needs doing
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -p 'require("./package.json").version')"
+          tag="v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          stage=false
+          if npm view "@nodak-tech/parallax-client@$version" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
+            echo "@nodak-tech/parallax-client@$version is already on npm." >> "$GITHUB_STEP_SUMMARY"
+          elif gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # The release is drafted right after staging, so it marks a version
+            # that is waiting for approval.
+            echo "@nodak-tech/parallax-client@$version is already staged: approve it on npmjs.com. To stage it again, reject it there, delete the draft release $tag and rerun this workflow." >> "$GITHUB_STEP_SUMMARY"
+          else
+            stage=true
+          fi
+          echo "stage=$stage" >> "$GITHUB_OUTPUT"
+
+  test:
+    name: Type-check and test
+    needs: plan
+    if: needs.plan.outputs.stage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+
+  build:
+    name: Build
+    needs: plan
+    if: needs.plan.outputs.stage == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  stage:
+    name: Stage on npm
+    needs: [plan, test, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # npm trusted publishing (OIDC) and provenance.
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Check npm accepts this workflow as a trusted publisher
+        # Asks npm for a publish token the same way `npm stage publish` does, so a
+        # trusted-publisher mismatch fails here with npm's own reason instead
+        # of a bare 404 from the upload. The token itself is never printed.
+        run: |
+          id_token="$(curl -sS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=npm:registry.npmjs.org" | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).value')"
+          status="$(curl -sS -o exchange.json -w '%{http_code}' -X POST \
+            -H "Authorization: Bearer $id_token" \
+            "https://registry.npmjs.org/-/npm/v1/oidc/token/exchange/package/@nodak-tech%2fparallax-client")"
+          if [ "$status" != "201" ] && [ "$status" != "200" ]; then
+            echo "::error::npm refused this workflow as a trusted publisher (HTTP $status): $(cat exchange.json). On npmjs.com, open @nodak-tech/parallax-client, Settings, Trusted publishing, and check: GitHub Actions, organization nodak-tech, repository parallax-cms-client, workflow publish.yml, environment empty."
+            rm -f exchange.json
+            exit 1
+          fi
+          rm -f exchange.json
+          echo "npm accepts this workflow as a trusted publisher."
+      - name: Stage on npm
+        # npm signs in with the job's OIDC token through the package's trusted
+        # publisher on npmjs.com; no npm token is stored. That publisher allows
+        # staging only, so a plain `npm publish` is refused. npm only adds
+        # provenance for public repositories, so it is skipped while this
+        # repository is private.
+        env:
+          REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          npm install --global --ignore-scripts npm@11.21.3
+          provenance=--provenance
+          if [ "$REPOSITORY_PRIVATE" = "true" ]; then provenance=--no-provenance; fi
+          npm stage publish ./dist --ignore-scripts --access public "$provenance"
+
+  release:
+    name: Draft the GitHub release
+    needs: [plan, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # Drafts the v<version> GitHub release.
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Draft the GitHub release
+        # Release notes are the version's CHANGELOG.md section. A draft creates
+        # no tag; publishing it after the npm approval tags this commit.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          awk -v heading="## $VERSION " 'index($0, heading) == 1 { found = 1; next } found && /^## / { exit } found' CHANGELOG.md > notes.md
+          printf '\nInstall: `npm install @nodak-tech/parallax-client@%s`\n' "$VERSION" >> notes.md
+          gh release create "$TAG" --draft --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --notes-file notes.md
+          {
+            echo "### $VERSION is staged, not public yet"
+            echo "1. Approve it under Staged Packages on npmjs.com (asks for two-factor authentication)."
+            echo "2. Publish the draft release $TAG at $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases."
+          } >> "$GITHUB_STEP_SUMMARY"

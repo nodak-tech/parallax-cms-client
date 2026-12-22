@@ -1,0 +1,35 @@
+{
+  "name": "@nodak-tech/parallax-client",
+  "version": "0.2.1",
+  "description": "Server-side client for reading published Parallax CMS content.",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./captions": "./src/captions.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --import tsx --test --test-concurrency=4 test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "graphql": "^17.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "remark-parse": "^11.0.0",
+    "tsx": "^4.23.16",
+    "typescript": "~6.0.3",
+    "unified": "^11.0.5",
+    "unist-util-visit": "^5.2.0"
+  }
+}

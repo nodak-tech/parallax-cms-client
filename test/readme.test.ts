@@ -1,0 +1,52 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ParallaxClient } from "@nodak-tech/parallax-client";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+const readme = readFileSync(join(root, "README.md"), "utf8");
+const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
+
+test("every TypeScript example in the README type-checks against the client", t => {
+  // One file per section, so a later example can use what an earlier one in the same section declared.
+  const work = mkdtempSync(join(root, ".readme-check-"));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const files: string[] = [];
+  for (const section of readme.split(/^## /m).slice(1)) {
+    const blocks = [...section.matchAll(/^```(ts|tsx)\n([\s\S]*?)^```/gm)];
+    if (!blocks.length) continue;
+    let code = blocks.map(block => block[2]).join("\n");
+    if (!code.includes("new ParallaxClient(")) {
+      code = `import type { ParallaxClient } from "@nodak-tech/parallax-client";\ndeclare const cms: ParallaxClient;\n${code}`;
+    }
+    const file = `example-${files.length}.${blocks.some(block => block[1] === "tsx") ? "tsx" : "ts"}`;
+    writeFileSync(join(work, file), `${code}\nexport {};\n`);
+    files.push(file);
+  }
+  assert.ok(files.length >= 7, "the README keeps an example for each kind of content");
+  writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
+    compilerOptions: {
+      target: "ES2022", lib: ["es2022", "dom"], types: ["node"], module: "ESNext", moduleResolution: "bundler",
+      jsx: "react-jsx", strict: true, skipLibCheck: true, noEmit: true,
+    },
+    files,
+  }));
+  const result = spawnSync(process.execPath, [tsc, "-p", join(work, "tsconfig.json")], { encoding: "utf8" });
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+});
+
+test("the README names only methods and error messages the client has", async () => {
+  const source = readFileSync(join(root, "src/index.ts"), "utf8");
+  const methods = [...readme.matchAll(/\bcms\.(\w+)[(<]/g)].map(match => match[1]);
+  assert.ok(methods.length > 10);
+  for (const method of methods) {
+    assert.equal(typeof (ParallaxClient.prototype as unknown as Record<string, unknown>)[method], "function", `cms.${method}() is in the README but not in the client`);
+  }
+  for (const message of ["ParallaxClient must run on your server.", "Check application credentials.", "Page size must be an integer from 1 to 100.", "is shared with this application.", "Content request failed ("]) {
+    assert.ok(readme.includes(message) && source.includes(message), `"${message}" must match between the README and the client`);
+  }
+});

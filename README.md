@@ -1,0 +1,307 @@
+# Parallax CMS client
+
+Read your published Parallax CMS content from your website's server: articles, collections, events and images. The client signs in, renews its token and gives you typed results.
+
+- Runs on your server only. It needs Node 20 or later.
+- Fully typed, with no runtime dependencies.
+- MIT licensed.
+
+Using an AI coding assistant? Point it at this README. The [rules for agents](#for-ai-coding-agents) are near the end.
+
+## Quick start
+
+```sh
+npm install @nodak-tech/parallax-client
+```
+
+In Parallax, open **Applications** and connect an application. Save the client secret when it is shown, because it is shown only once. **Copy .env** on the application's card gives you the other three values.
+
+```sh
+# .env on your server. Never commit it and never expose it to the browser.
+CMS_URL=https://your-parallax-site.example
+CMS_APPLICATION_ID=...
+CMS_CLIENT_ID=...
+CMS_CLIENT_SECRET=...
+```
+
+```ts
+import { ParallaxClient } from "@nodak-tech/parallax-client";
+
+const cms = new ParallaxClient({
+  url: process.env.CMS_URL!,
+  clientId: process.env.CMS_CLIENT_ID!,
+  clientSecret: process.env.CMS_CLIENT_SECRET!,
+});
+
+const article = await cms.article({
+  applicationId: process.env.CMS_APPLICATION_ID!,
+  slug: "first-story",
+});
+
+console.log(article?.title ?? "Not published yet");
+```
+
+Create one client and reuse it. It keeps its token between calls.
+
+## What you can read
+
+| Method | Returns |
+| --- | --- |
+| `article({ applicationId, slug })` | One published article with its Markdown `content`, or `null` |
+| `collection({ applicationId, slug })` | A collection's `id` and name, or `null` |
+| `collectionArticles({ collectionId, tag?, page?, pageSize? })` | A page of articles in the editor's saved order |
+| `events({ applicationId?, when?, direction?, tag?, page?, pageSize? })` | A page of events, ordered by when they happen |
+| `event({ applicationId, slug })` | One published event with its Markdown `content`, or `null` |
+| `images(ids)` | Details for up to 100 images, in the order asked |
+| `sharedFolders()` | The image folders shared with your application |
+| `folderImages({ folderId \| folder, page?, pageSize? })` | A page of public images in a shared folder |
+| `query<T>(graphql, variables?)` | Anything else the [website schema](schema/website.graphql) allows |
+
+Every list is paged the same way. `page` starts at 1 and `pageSize` is 1 to 100 (default 24). A page comes back as `{ items, total, limit, offset, hasMore, page, totalPages }`.
+
+Only published content is ever returned. Drafts, scheduled articles and private images do not appear.
+
+## Articles and collections
+
+A collection is an ordered list of articles, such as "News". Look it up by its slug, then page through it:
+
+```ts
+const collection = await cms.collection({
+  applicationId: process.env.CMS_APPLICATION_ID!,
+  slug: "news",
+});
+
+if (collection) {
+  const news = await cms.collectionArticles({
+    collectionId: collection.id,
+    page: 1,
+    pageSize: 12,
+    tag: "IPA", // optional, exact match
+  });
+
+  for (const item of news.items) console.log(item.title, item.slug);
+
+  // "Load more" is the next page. Append its items on your site.
+  if (news.hasMore) {
+    await cms.collectionArticles({ collectionId: collection.id, page: news.page + 1, pageSize: news.limit });
+  }
+}
+```
+
+Then read one article by its slug:
+
+```ts
+const article = await cms.article({
+  applicationId: process.env.CMS_APPLICATION_ID!,
+  slug: "first-story",
+});
+// { title, slug, content, author, tags, coverImage, socialImage, seoTitle, seoDescription, ... } | null
+```
+
+Things to know:
+
+- `applicationId` is the application's ID, not its client ID. Slugs are unique within one application, so reads by slug need both.
+- Articles come in the order the editor saved for the collection. You cannot override it.
+- An article does not need a collection. `article()` reads it either way.
+- Editors can publish or reorder between two requests, so a "Load more" list can repeat or skip an item. Remove duplicates by `id`.
+- The highest offset is 1,000,000. An empty list has `totalPages: 0`.
+
+## Events
+
+Events are listed by when they happen, not when they were published. They never appear in article or collection lists.
+
+```ts
+const upcoming = await cms.events({
+  applicationId: process.env.CMS_APPLICATION_ID!,
+  when: "upcoming", // "upcoming" | "past" | "all" (default)
+  pageSize: 12,
+});
+
+const event = await cms.event({
+  applicationId: process.env.CMS_APPLICATION_ID!,
+  slug: "fall-classic",
+});
+// { title, content, startsAt, endsAt, timezone, allDay, venue, registrationUrl, ... } | null
+```
+
+Show times in the event's own time zone, not the server's or the visitor's:
+
+```ts
+if (event) {
+  const when = new Intl.DateTimeFormat("en-US", {
+    timeZone: event.timezone, // an IANA name such as "America/Chicago"
+    dateStyle: "long",
+    timeStyle: event.allDay ? undefined : "short",
+  }).format(new Date(event.startsAt));
+  console.log(when);
+}
+```
+
+Things to know:
+
+- `startsAt` and `endsAt` are UTC. `endsAt` and every venue field can be empty.
+- When `allDay` is true, show the date without a time.
+- An event is upcoming until it ends. `upcoming` lists the soonest first. `past` and `all` list the latest first. `direction: "asc" | "desc"` overrides that.
+- "Upcoming" is decided when Parallax answers. A cached page keeps showing an event as upcoming until you refresh it.
+- Events and articles share one set of slugs in an application.
+
+## Pictures and captions
+
+`content` is Markdown. A picture is a Markdown image whose address starts with `/media/`, and its caption is the image title:
+
+```md
+![Players line up for the anthem](/media/0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b "The Warriors before the home opener")
+```
+
+Put `CMS_URL` in front of `/media/` addresses when you render. Most Markdown renderers show a title only as a tooltip. `rehypeImageCaptions` turns a captioned picture that stands alone in its paragraph into a `<figure>` with a visible `<figcaption>`:
+
+```tsx
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { rehypeImageCaptions } from "@nodak-tech/parallax-client/captions";
+
+export function Body({ content }: { content: string }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={[remarkGfm]}
+      rehypePlugins={[rehypeImageCaptions]}
+      skipHtml
+      urlTransform={url => (url.startsWith("/media/") ? `${process.env.CMS_URL}${url}` : url)}
+    >
+      {content}
+    </ReactMarkdown>
+  );
+}
+```
+
+It works with react-markdown or any unified/rehype pipeline, and it has no dependencies. The caption is added as text, so it is escaped. Pictures inside a sentence keep their tooltip. The `/captions` entry has no client or credentials in it, so it is safe to import anywhere.
+
+With another renderer, read the image title and show it as plain text under the picture. To write a captioned image yourself, use `markdownImage({ url, alt, caption })`. It escapes the caption for you.
+
+## Image details
+
+Read alt text, credits and sizes from Parallax instead of copying them into your code:
+
+```ts
+const [photo] = await cms.images(["0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b"]);
+
+if (photo) {
+  console.log(photo.alt, photo.width, photo.height, photo.url);
+  if (photo.credit) console.log(`Photo: ${photo.credit}`);
+}
+```
+
+Each result has `id`, `title`, `alt`, `description`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt` and `url`.
+
+Things to know:
+
+- An entry is `null` when the image is private, in the trash, someone else's, or unknown. You cannot tell which, so always keep a fallback.
+- `credit`, `license`, `licenseUrl` and `location` are empty strings when not set. `takenAt` is a UTC date-time or `null`.
+- Show every field as plain text, never as HTML or Markdown. An AI assistant connected to Parallax can write these fields.
+- Link the license only when `licenseUrl` is set. It is always an `http` or `https` link.
+- `width` and `height` are the stored size. Parallax keeps photos up to 6,144 px on the long side, so a `url` can be several MB. Pass the size to your `<img>` and scale it down with CSS or an image optimizer.
+- Read image details when you build or refresh a page, not on every request.
+
+## Photo galleries from a shared folder
+
+An editor can share an image folder with your application, and your site lists whatever is in it. Nobody has to change code when photos are added. In Parallax, open **Media**, open the folder and choose **Share with websites**.
+
+```ts
+const archive = await cms.folderImages({ folder: "Mission Archive", pageSize: 100 });
+
+for (const photo of archive.items) console.log(photo.url, photo.alt);
+
+// Or keep the folder's id, which saves one request:
+const folders = await cms.sharedFolders(); // [{ id, name }]
+if (folders.length) await cms.folderImages({ folderId: folders[0].id, page: 2, pageSize: 24 });
+```
+
+Things to know:
+
+- Photos come newest first by `takenAt`. A photo without one sorts by `createdAt`.
+- Only public images appear. An image is public when the editor made it public or a published article uses it.
+- A folder name that is not shared throws an error that says how to share it. A `folderId` that is not shared gives an empty page.
+
+## Your own queries
+
+When the methods above do not cover a field you need, write the GraphQL yourself:
+
+```ts
+type Titles = { articles: { items: { title: string; publishedAt: string | null }[]; total: number } };
+
+const { articles } = await cms.query<Titles>(
+  `query($applicationId: ID!, $tag: String) {
+    articles(applicationId: $applicationId, tag: $tag, limit: 5) {
+      total
+      items { title publishedAt }
+    }
+  }`,
+  { applicationId: process.env.CMS_APPLICATION_ID!, tag: "IPA" },
+);
+```
+
+[`schema/website.graphql`](schema/website.graphql) lists every type, field and argument your credentials can read. Use it as the reference, because application credentials cannot introspect the schema.
+
+Limits on each request: at most 10 root fields (aliases count) and 250 selected fields. Each credential gets 600 requests a minute.
+
+## Caching and refresh
+
+The client never caches. Every call asks Parallax, so your website decides what to cache and for how long.
+
+To update pages when an editor publishes, without polling, add a refresh URL to the application in **Applications**. After content changes, Parallax sends:
+
+```http
+POST <your refresh URL>
+Authorization: Bearer <refresh secret>
+```
+
+Check the secret, then revalidate your pages. The request has no body and is sent on a best effort basis, so also keep a long fallback interval. That fallback is what picks up articles scheduled for a future time. A folder change calls the same URL.
+
+Parallax shows the refresh secret once, when you add the URL. If it is lost, use **Regenerate refresh secret** on the application. **Connect your website** on the Applications page has an example route to copy.
+
+## Errors
+
+Every method throws an `Error` whose message says what went wrong:
+
+| Message | What to do |
+| --- | --- |
+| `ParallaxClient must run on your server.` | It was imported in browser code. Move the call to the server. |
+| `Unable to obtain an access token (<status>). Check application credentials.` | Check `CMS_URL`, `CMS_CLIENT_ID` and `CMS_CLIENT_SECRET`. A revoked or regenerated secret also causes this. |
+| `article() needs applicationId: ...` | Pass the application's ID, not its client ID. |
+| `Page size must be an integer from 1 to 100.` | Fix `pageSize`. Nothing was sent. |
+| `No folder named "..." is shared with this application. ...` | Share the folder in Media, or check the name. |
+| `Too many requests. Try again in N seconds.` | Wait that long, then retry. Cache more. |
+| `Content request failed (<status>).` | Parallax could not answer. Retry later. |
+
+A missing or unpublished article, event or collection is not an error. Those return `null`.
+
+An expired token is renewed and the request is retried once for you.
+
+## For AI coding agents
+
+If you are an assistant adding Parallax to a website, follow these rules:
+
+1. **Server only.** Import `ParallaxClient` only in server code: route handlers, server components, loaders, build scripts. It throws in a browser. Only `@nodak-tech/parallax-client/captions` is safe in client code.
+2. **Never write a secret into a file.** Read all four values from the environment. Do not ask the user to paste `CMS_CLIENT_SECRET` into the chat. Tell them to add it to their own `.env` or hosting settings, and check that `.env` is in `.gitignore`.
+3. **Do not expose the values to the browser.** No `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` prefix on any of them.
+4. **Create one client per server process** and reuse it, so the token is shared.
+5. **Handle `null`.** `article()`, `event()` and `collection()` return `null` for anything not published. Show a 404 page. Entries from `images()` can be `null` too.
+6. **Treat content as untrusted.** Render `content` with a Markdown renderer that skips raw HTML (`skipHtml` in react-markdown) or sanitizes its output. Render every other field as plain text.
+7. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
+8. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
+9. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
+10. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
+
+The package ships its types and this README, so `node_modules/@nodak-tech/parallax-client/README.md` and `index.d.ts` are available offline.
+
+## Versions
+
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.2.0` takes patches only. See [CHANGELOG.md](CHANGELOG.md).
+
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](https://github.com/nodak-tech/parallax-cms-client/blob/main/CONTRIBUTING.md). Report security problems privately, as [SECURITY.md](https://github.com/nodak-tech/parallax-cms-client/blob/main/SECURITY.md) describes.
+
+## License
+
+[MIT](LICENSE)
