@@ -82,7 +82,8 @@ export class ParallaxClient {
   constructor(private options: { url: string; clientId: string; clientSecret: string; fetch?: typeof fetch; now?: () => number }) {
     if (typeof window !== "undefined") throw new Error("ParallaxClient must run on your server.");
     requireSecureUrl(options.url);
-    options.url = options.url.replace(/\/$/, "");
+    // A copy, so changing the caller's object later cannot swap in an unchecked address.
+    this.options = { ...options, url: options.url.replace(/\/$/, "") };
   }
   private async accessToken() {
     const now = this.options.now || Date.now;
