@@ -2,6 +2,15 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.6.0 (2026-12-23)
+
+- `folderImages()` can filter a shared folder: `tags` (up to 10, every tag by default or `match: "any"`), `year`, `location` and `timeZone`. Paging and `total` follow the filter.
+- `folderImages({ includeFilters: true })` also returns `filters`: the tags, years and locations a filter panel can offer, each with the number of photos a visitor would see after choosing it. The README has a copy-paste example under "Filter a gallery".
+- `PublicImage` now includes `tags`, so `images()` and `folderImages()` return each photo's tags.
+- New types: `FolderImageFilter`, `FolderImagesOptions`, `FilterChoice` and `FolderImageFilters`.
+- Filter values usually come from the page address, which a visitor writes, so the client checks their type and size before any request and says what to pass instead.
+- Filters need a Parallax CMS that has them. The hosted CMS does. If you run your own, update it before you use the new options; calls without them work as before.
+
 ## 0.5.0 (2026-12-22)
 
 - Images now come with smaller sizes. Parallax stores WebP copies 480, 1024 and 2048 pixels wide beside every photo, and `PublicImage`, `coverImage` and `socialImage` list them as `sizes: { width, height, url }[]`, narrowest first. `url` is still the full-size image.

@@ -104,7 +104,30 @@ type Collection { id: ID!, applicationId: ID!, name: String!, slug: String! }
 
 "A folder shared with the calling website. Use its id with folderImages."
 type SharedImageFolder { id: ID!, name: String! }
-type FolderImagePage { items: [Image!]!, total: Int!, limit: Int!, offset: Int!, hasMore: Boolean! }
+"""
+A page of a shared folder's public images. filters lists what a filter panel can
+offer for this folder as filtered, most used first (years newest first), each with
+the number of photos a visitor would see after choosing it; at most 100 tags and
+100 locations. It is only worked out when you ask for it.
+"""
+type FolderImagePage { items: [Image!]!, total: Int!, limit: Int!, offset: Int!, hasMore: Boolean!, filters: FolderImageFilters! }
+enum TagMatch { ALL ANY }
+"Narrows folderImages. The parts combine with AND. Tag and location matching ignores capital letters."
+input FolderImageFilter {
+  "Up to 10 tags, as images have them."
+  tags: [String!]
+  "ALL (default): images with every tag. ANY: images with at least one."
+  match: TagMatch
+  "A calendar year of the image's date (takenAt, or createdAt when it has none) in timeZone."
+  year: Int
+  "A location, as an image has it."
+  location: String
+  "IANA time zone name used for year and for filters.years, such as America/Chicago. Default UTC."
+  timeZone: String
+}
+type FilterChoice { value: String!, count: Int! }
+type YearChoice { value: Int!, count: Int! }
+type FolderImageFilters { tags: [FilterChoice!]!, years: [YearChoice!]!, locations: [FilterChoice!]! }
 
 type Query {
   "Published articles of the credential's owner. 1-100 per page; offset at most 1,000,000."
@@ -121,6 +144,6 @@ type Query {
   imagesByIds(ids: [ID!]!): [Image]!
   "Image folders the Editor has shared with the calling website, by name."
   sharedImageFolders: [SharedImageFolder!]!
-  "Public images in a folder shared with the calling website, newest first by takenAt (createdAt when it has none). 1-100 per page. A folder that is not shared with you, or does not exist, is an empty page."
-  folderImages(folderId: ID!, limit: Int, offset: Int): FolderImagePage!
+  "Public images in a folder shared with the calling website, newest first by takenAt (createdAt when it has none), optionally narrowed by filter. 1-100 per page. A folder that is not shared with you, or does not exist, is an empty page."
+  folderImages(folderId: ID!, limit: Int, offset: Int, filter: FolderImageFilter): FolderImagePage!
 }

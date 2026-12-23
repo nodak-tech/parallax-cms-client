@@ -54,7 +54,7 @@ Create one client and reuse it. It keeps its token between calls. `CMS_URL` must
 | `event({ applicationId, slug })` | One published event with its Markdown `content`, or `null` |
 | `images(ids)` | Details for up to 100 images, in the order asked |
 | `sharedFolders()` | The image folders shared with your application |
-| `folderImages({ folderId \| folder, page?, pageSize? })` | A page of public images in a shared folder |
+| `folderImages({ folderId \| folder, tags?, match?, year?, location?, timeZone?, includeFilters?, page?, pageSize? })` | A page of public images in a shared folder, optionally filtered, with the choices for a filter panel |
 | `query<T>(graphql, variables?)` | Anything else the [website schema](schema/website.graphql) allows |
 
 Every list is paged the same way. `page` starts at 1 and `pageSize` is 1 to 100 (default 24). A page comes back as `{ items, total, limit, offset, hasMore, page, totalPages }`.
@@ -194,7 +194,7 @@ if (photo) {
 }
 ```
 
-Each result has `id`, `title`, `alt`, `description`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `camera`, `lens`, `latitude`, `longitude`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt`, `url` and `sizes`.
+Each result has `id`, `title`, `alt`, `description`, `tags`, `credit`, `license`, `licenseUrl`, `takenAt`, `location`, `camera`, `lens`, `latitude`, `longitude`, `width`, `height`, `mimeType`, `createdAt`, `updatedAt`, `url` and `sizes`.
 
 Things to know:
 
@@ -282,6 +282,43 @@ Things to know:
 - Only public images appear. An image is public when the editor made it public or a published article uses it.
 - A folder name that is not shared throws an error that says how to share it. A `folderId` that is not shared gives an empty page.
 
+### Filter a gallery
+
+Editors tag their photos in Parallax. Your site can list a folder by tag, year and location, and get the choices for a filter panel with a count beside each one, all in one call:
+
+```ts
+const result = await cms.folderImages({
+  folder: "Mission Archive",
+  tags: ["game day"],            // optional, up to 10
+  year: 2026,                    // optional
+  // location: "Ralph Engelstad Arena",   // optional
+  timeZone: "America/Chicago",   // which year a New Year's Eve photo counts in; default UTC
+  includeFilters: true,          // adds result.filters
+});
+
+result.items;              // the matching photos; each has its own tags: string[]
+result.total;              // how many match, across all pages
+result.filters.tags;       // [{ value: "game day", count: 12 }, { value: "veterans", count: 5 }, ...]
+result.filters.years;      // [{ value: 2026, count: 12 }, { value: 2025, count: 20 }]
+result.filters.locations;  // [{ value: "Ralph Engelstad Arena", count: 5 }, ...]
+```
+
+Things to know:
+
+- **Let Parallax filter.** Do not filter the page you fetched: the matching photos may be on other pages. `total`, `hasMore` and paging follow the filter.
+- **Each count is what the visitor would see after clicking that choice.** With several `tags`, photos must have every tag, so every tag listed leads to at least one photo. Pass `match: "any"` for photos with at least one of the tags.
+- **Years and locations stay switchable.** They are counted without their own part of the filter, so a visitor looking at 2026 still sees 2025 with its count.
+- **Choices come most used first**, years newest first, at most 100 tags and 100 locations. If your editors use many one-off tags, show only tags with a `count` of 2 or more.
+- **Send a `value` back exactly as listed.** Matching ignores capital letters.
+- **Keep the visitor's choices in the page address**, such as `?tag=game+day&year=2026`, so a filtered view can be shared and works without JavaScript. Check values from the address before you use them: `year` must be a whole number.
+- **Treat every value as text from outside.** Tags and locations are written by Editors and by AI assistants, and the page address is written by the visitor. Show them as plain text, and build links with `URLSearchParams` or `encodeURIComponent`, never by joining strings into HTML. The client refuses a tag over 80 characters, a location over 300, and a value of the wrong type before any request.
+- **Tags are shown to your visitors.** Every tag on a public photo in the folder can appear in the panel, so tell your editors. They tidy tags in Parallax under Media, Manage tags.
+- **Visitors choose the filter, so cache by address.** Each new combination is a request to Parallax, and all requests share your credentials' 600 a minute. Cache every filtered page under its own address, as you do for other pages.
+- **Leave `includeFilters` out on pages with no panel.** The choices are only worked out when asked for.
+- A photo's year comes from `takenAt`, or `createdAt` when it has none, the same date the order uses.
+- A filter that matches nothing gives an empty page, not an error.
+- Filters need a Parallax CMS from 2026-12-23 or later. The hosted CMS has them.
+
 ## Your own queries
 
 When the methods above do not cover a field you need, write the GraphQL yourself:
@@ -359,7 +396,7 @@ The package ships its types and this README, so `node_modules/@nodak-tech/parall
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.5.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.6.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

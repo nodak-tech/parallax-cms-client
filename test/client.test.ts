@@ -80,7 +80,7 @@ test("image metadata lookup sends ids in order and keeps null entries",async()=>
   }) as typeof fetch});
   const result=await client.images(["a","b"]);
   assert.deepEqual(requests[0].variables,{ids:["a","b"]});
-  assert.match(requests[0].query,/imagesByIds\(ids:\$ids\)\{id title alt description credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes\{width height url\}\}/);
+  assert.match(requests[0].query,/imagesByIds\(ids:\$ids\)\{id title alt description tags credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes\{width height url\}\}/);
   assert.equal(result[0]?.alt,"Deck");assert.equal(result[1],null);
 });
 
@@ -144,7 +144,8 @@ test("every query the client sends is valid against the website schema",async()=
   await client.collection({applicationId:"a",slug:"s"});
   await client.images(["i"]);
   await client.folderImages({folder:"mission archive"});
-  assert.equal(queries.length,8);
+  await client.folderImages({folderId:"f",tags:["game day"],match:"any",year:2026,location:"Rink",timeZone:"America/Chicago",includeFilters:true});
+  assert.equal(queries.length,9);
   for(const query of queries)assert.deepEqual(validate(schema,parse(query)).map(e=>e.message),[],query);
 });
 
@@ -159,7 +160,8 @@ test("folderImages() pages a shared folder by id, or finds it by name first",asy
   const byId=await client.folderImages({folderId:"folder-1",page:2,pageSize:12});
   assert.deepEqual(requests[0].variables,{folderId:"folder-1",limit:12,offset:12});
   assert.match(requests[0].query,/folderImages\(folderId:\$folderId,limit:\$limit,offset:\$offset\)/);
-  assert.match(requests[0].query,/credit license licenseUrl takenAt location camera lens latitude longitude/);
+  assert.match(requests[0].query,/description tags credit license licenseUrl takenAt location camera lens latitude longitude/);
+  assert.doesNotMatch(requests[0].query,/filter/,"a plain listing names nothing an older CMS lacks");
   assert.equal(byId.page,2);assert.equal(byId.totalPages,3);assert.equal(byId.hasMore,true);
   await client.folderImages({folder:"  mission ARCHIVE "});
   assert.match(requests[1].query,/sharedImageFolders/);
@@ -193,4 +195,50 @@ test("the CMS address must be https, or http on this machine, before any credent
   }
   for(const url of ["","cms.example","/cms",undefined as unknown as string]) assert.throws(()=>create(url),/missing or not a valid address/,String(url));
   assert.equal(calls,0);
+});
+
+test("folderImages() filters by tag, year and location and returns the choices for a filter panel",async()=>{
+  const requests:{query:string;variables:Record<string,unknown>}[]=[];
+  const filters={tags:[{value:"game day",count:3}],years:[{value:2026,count:2}],locations:[{value:"Ralph Engelstad Arena",count:2}]};
+  const client=new ParallaxClient({url:"http://localhost:3000",clientId:"test",clientSecret:"secret",fetch:(async(url,init)=>{
+    if(String(url).endsWith("/token"))return Response.json({access_token:"fixture-token",expires_in:3600});
+    const body=JSON.parse(String(init?.body));requests.push(body);
+    return Response.json({data:{folderImages:{items:[{id:"a",tags:["game day"]}],total:3,limit:2,offset:0,hasMore:true,...(body.query.includes("filters{")?{filters}:{})}}});
+  }) as typeof fetch});
+  const page=await client.folderImages({folderId:"f",pageSize:2,tags:["game day","veterans"],year:2026,location:"Ralph Engelstad Arena",timeZone:"America/Chicago",includeFilters:true});
+  assert.deepEqual(requests[0].variables,{folderId:"f",limit:2,offset:0,filter:{tags:["game day","veterans"],year:2026,location:"Ralph Engelstad Arena",timeZone:"America/Chicago"}});
+  assert.match(requests[0].query,/\$filter:FolderImageFilter\)\{folderImages\(folderId:\$folderId,limit:\$limit,offset:\$offset,filter:\$filter\)/);
+  assert.match(requests[0].query,/filters\{tags\{value count\} years\{value count\} locations\{value count\}\}/);
+  // With includeFilters: true the type has filters without a check.
+  assert.deepEqual(page.filters.years,[{value:2026,count:2}]);
+  assert.deepEqual([page.items[0].tags,page.totalPages,page.hasMore],[["game day"],2,true]);
+
+  // "any" becomes the schema's ANY; "all" is the default and is not sent.
+  await client.folderImages({folderId:"f",tags:["a","b"],match:"any"});
+  assert.deepEqual(requests[1].variables.filter,{tags:["a","b"],match:"ANY"});
+  assert.doesNotMatch(requests[1].query,/filters\{/);
+  await client.folderImages({folderId:"f",tags:["a"],match:"all"});
+  assert.deepEqual(requests[2].variables.filter,{tags:["a"]});
+  // Empty parts are no filter, so the query stays the plain one.
+  const plain=await client.folderImages({folderId:"f",tags:[],location:"  ",timeZone:"America/Chicago"});
+  assert.deepEqual(requests[3].variables,{folderId:"f",limit:24,offset:0});
+  assert.equal("filters" in plain,false);
+  // The choices alone, with the time zone that decides each photo's year.
+  await client.folderImages({folderId:"f",timeZone:"America/Chicago",includeFilters:true});
+  assert.deepEqual(requests[4].variables.filter,{timeZone:"America/Chicago"});
+  await client.folderImages({folderId:"f",includeFilters:true});
+  assert.equal("filter" in requests[5].variables,false);
+  assert.match(requests[5].query,/filters\{/);
+
+  const before=requests.length;
+  await assert.rejects(client.folderImages({folderId:"f",tags:"game day" as never}),/tags must be an array of tag names/);
+  await assert.rejects(client.folderImages({folderId:"f",tags:Array.from({length:11},(_,i)=>`t${i}`)}),/at most 10 tags, and 11 were passed/);
+  await assert.rejects(client.folderImages({folderId:"f",match:"ANY" as never}),/match must be "all"/);
+  for(const year of [1799,2026.5,"2026" as never])await assert.rejects(client.folderImages({folderId:"f",year}),/year must be a whole year from 1800 to 2200/);
+  // A website fills these from its page address, so a value of the wrong type or size is refused here, not sent on.
+  for(const tags of [[""],["  "],["x".repeat(81)]])await assert.rejects(client.folderImages({folderId:"f",tags}),/Each tag must be 1 to 80 characters/);
+  for(const location of [["Fargo"],{$ne:""},7])await assert.rejects(client.folderImages({folderId:"f",location:location as never}),/location must be one location as text/);
+  await assert.rejects(client.folderImages({folderId:"f",location:"x".repeat(301)}),/location is longer than 300 characters/);
+  for(const timeZone of [["UTC"],{},"x".repeat(101)])await assert.rejects(client.folderImages({folderId:"f",timeZone:timeZone as never,includeFilters:true}),/timeZone must be an IANA time zone name/);
+  assert.equal(requests.length,before);
 });

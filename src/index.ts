@@ -54,6 +54,8 @@ export type EventPage = {
 };
 export type PublicImage = {
   id: string; title: string; alt: string; description: string;
+  /** The Editor's tags for the image, as plain text. Use `folderImages()` filters to list photos by tag. */
+  tags: string[];
   /** Attribution to show with the photo; empty when not set. Render as plain text. */
   credit: string; license: string;
   /** An http or https link to the license terms, or empty. */
@@ -85,8 +87,60 @@ export type FolderImagePage = {
   items: PublicImage[]; total: number; limit: number; offset: number; hasMore: boolean;
   page: number; totalPages: number;
 };
-const imageFields = "id title alt description credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes{width height url}";
+/** Narrows `folderImages()`. Every part is optional and the parts combine with AND. */
+export type FolderImageFilter = {
+  /** Up to 10 tags, as images have them. Capital letters are ignored. */
+  tags?: string[];
+  /** `"all"` (default): photos that have every tag. `"any"`: photos that have at least one. */
+  match?: "all" | "any";
+  /** A calendar year of the photo's date (`takenAt`, or `createdAt` without one) in `timeZone`. */
+  year?: number;
+  /** A location, as an image has it. Capital letters are ignored. */
+  location?: string;
+  /** IANA time zone used for `year` and for `filters.years`, such as `"America/Chicago"`. Default UTC. */
+  timeZone?: string;
+};
+/** One choice in a filter panel: a value to filter by, and how many photos a visitor would see after choosing it. */
+export type FilterChoice<T = string> = { value: T; count: number };
+/**
+ * What a filter panel can offer for a folder as filtered, most used first
+ * (years newest first), at most 100 tags and 100 locations. Pass a `value`
+ * back to `folderImages()` exactly as listed.
+ */
+export type FolderImageFilters = { tags: FilterChoice[]; years: FilterChoice<number>[]; locations: FilterChoice[] };
+export type FolderImagesOptions = FolderImageFilter & {
+  folderId?: string; folder?: string; page?: number; pageSize?: number;
+  /** `true` adds `filters` to the page: the choices for a filter panel, with counts. */
+  includeFilters?: boolean;
+};
+const imageFields = "id title alt description tags credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes{width height url}";
 const coverFields = "url alt width height sizes{width height url}";
+
+/**
+ * The GraphQL `filter` for the filter parts of the options, or null when none is set.
+ * A website usually fills these from its page address, which a visitor writes, so
+ * every part is checked for type and size here and nothing unexpected reaches the CMS.
+ */
+function folderFilter(options: FolderImagesOptions) {
+  const { tags, match, year, location, timeZone } = options;
+  if (tags !== undefined && (!Array.isArray(tags) || tags.some(tag => typeof tag !== "string"))) throw new Error('tags must be an array of tag names, such as ["game day"]. For one tag, pass an array with one name.');
+  if (tags && tags.length > 10) throw new Error(`folderImages() takes at most 10 tags, and ${tags.length} were passed.`);
+  if (tags?.some(tag => !tag.trim() || tag.trim().length > 80)) throw new Error("Each tag must be 1 to 80 characters, the same as an image tag. Use values from filters.tags.");
+  if (match !== undefined && match !== "all" && match !== "any") throw new Error('match must be "all" (photos with every tag) or "any" (photos with at least one).');
+  if (year !== undefined && (!Number.isInteger(year) || year < 1800 || year > 2200)) throw new Error("year must be a whole year from 1800 to 2200, such as 2026. Use a value from filters.years.");
+  if (location !== undefined && typeof location !== "string") throw new Error('location must be one location as text, such as "Ralph Engelstad Arena". Use a value from filters.locations.');
+  if (location && location.trim().length > 300) throw new Error("location is longer than 300 characters, the longest an image location can be. Use a value from filters.locations.");
+  if (timeZone !== undefined && (typeof timeZone !== "string" || timeZone.length > 100)) throw new Error('timeZone must be an IANA time zone name, such as "America/Chicago". Leave it out for UTC.');
+  const filter = {
+    ...(tags?.length ? { tags } : {}),
+    ...(match === "any" ? { match: "ANY" } : {}),
+    ...(year !== undefined ? { year } : {}),
+    ...(location?.trim() ? { location } : {}),
+  };
+  // A time zone alone narrows nothing, but it decides which year each photo counts in for filters.years.
+  if (timeZone && (Object.keys(filter).length || options.includeFilters)) return { ...filter, timeZone };
+  return Object.keys(filter).length ? filter : null;
+}
 
 const localHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 /** Every request carries the client secret or a token, so plain http is allowed only to this machine. */
@@ -230,14 +284,22 @@ export class ParallaxClient {
    * `folderId`, or its `folder` name (matched ignoring case, one extra
    * request). Private and trashed images never appear. A `folderId` that is
    * not shared with this application gives an empty page.
+   *
+   * Narrow the list with `tags`, `match`, `year`, `location` and `timeZone`.
+   * Pass `includeFilters: true` to also get `filters`: the tags, years and
+   * locations a filter panel can offer, each with the number of photos a
+   * visitor would see after choosing it. Paging follows the filter.
    */
-  async folderImages(options: { folderId?: string; folder?: string; page?: number; pageSize?: number }): Promise<FolderImagePage> {
+  async folderImages(options: FolderImagesOptions & { includeFilters: true }): Promise<FolderImagePage & { filters: FolderImageFilters }>;
+  async folderImages(options: FolderImagesOptions): Promise<FolderImagePage>;
+  async folderImages(options: FolderImagesOptions): Promise<FolderImagePage & { filters?: FolderImageFilters }> {
     if (!options?.folderId && !options?.folder) throw new Error("folderImages() needs folderId, or the folder's name as folder. sharedFolders() lists the folders shared with this application.");
     const page = options.page ?? 1, limit = options.pageSize ?? 24;
     if (!Number.isSafeInteger(page) || page < 1) throw new Error("Page must be a positive integer.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error("Page size must be an integer from 1 to 100.");
     const offset = (page - 1) * limit;
     if (offset > 1_000_000) throw new Error("Offset exceeds the server limit of 1,000,000.");
+    const filter = folderFilter(options);
     let folderId = options.folderId;
     if (!folderId) {
       const name = options.folder!.trim().toLowerCase();
@@ -245,9 +307,12 @@ export class ParallaxClient {
       if (!found) throw new Error(`No folder named "${options.folder}" is shared with this application. In the CMS, open the folder in Media and choose "Share with websites", or check the name.`);
       folderId = found.id;
     }
-    const { folderImages } = await this.query<{ folderImages: Omit<FolderImagePage, "page" | "totalPages"> }>(
-      `query($folderId:ID!,$limit:Int!,$offset:Int!){folderImages(folderId:$folderId,limit:$limit,offset:$offset){total limit offset hasMore items{${imageFields}}}}`,
-      { folderId, limit, offset },
+    // The filter argument and the filters field are named only when used, so a
+    // plain listing keeps working against a CMS from before they existed.
+    const choices = options.includeFilters ? " filters{tags{value count} years{value count} locations{value count}}" : "";
+    const { folderImages } = await this.query<{ folderImages: Omit<FolderImagePage, "page" | "totalPages"> & { filters?: FolderImageFilters } }>(
+      `query($folderId:ID!,$limit:Int!,$offset:Int!${filter ? ",$filter:FolderImageFilter" : ""}){folderImages(folderId:$folderId,limit:$limit,offset:$offset${filter ? ",filter:$filter" : ""}){total limit offset hasMore items{${imageFields}}${choices}}}`,
+      { folderId, limit, offset, ...(filter ? { filter } : {}) },
     );
     return { ...folderImages, page, totalPages: Math.ceil(folderImages.total / folderImages.limit) };
   }
