@@ -39,6 +39,11 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
 
+          # Claude only reads comments written by stephen-mi11er. Comments from
+          # anyone else, bots included, are left out of what it sees. An issue
+          # or pull request description is still read, whoever wrote it.
+          include_comments_by_actor: stephen-mi11er
+
           # This is an optional setting that allows Claude to read CI results on PRs
           additional_permissions: |
             actions: read
