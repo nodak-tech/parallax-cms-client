@@ -1,9 +1,19 @@
+import type { ImageSize } from "./images";
 export { imageCaption, markdownImage, markdownImageAlt, markdownImageTitle, rehypeImageCaptions } from "./captions";
+export { sizedMediaUrl, sizedSource, sizedUrl } from "./images";
+export type { ImageSize, SizedImage } from "./images";
+/**
+ * The picture on an article or event. `url`, `width` and `height` are the
+ * full-size image, which can be several megabytes. `sizes` lists its smaller
+ * copies, narrowest first; show one of those with `sizedSource()` or
+ * `sizedUrl()`. `sizes` is empty for an image no wider than 480 pixels.
+ */
+export type CoverImage = { url: string; alt: string; width: number; height: number; sizes: ImageSize[] };
 export type CollectionArticle = {
   id: string; applicationId: string; collectionId: string | null;
   title: string; slug: string; description: string; excerpt: string; author: string; tags: string[];
   publishedAt: string | null; createdAt: string; updatedAt: string;
-  coverImage: { url: string; alt: string } | null;
+  coverImage: CoverImage | null;
 };
 /**
  * One published article with its Markdown `content`. Pictures in `content`
@@ -13,8 +23,7 @@ export type CollectionArticle = {
  */
 export type Article = CollectionArticle & {
   content: string; seoTitle: string; seoDescription: string; seoTags: string[];
-  coverImage: { url: string; alt: string; width: number; height: number } | null;
-  socialImage: { url: string; alt: string; width: number; height: number } | null;
+  socialImage: CoverImage | null;
 };
 export type CollectionArticlePage = {
   items: CollectionArticle[]; total: number; limit: number; offset: number; hasMore: boolean;
@@ -27,7 +36,7 @@ export type CmsEvent = {
   title: string; slug: string; description: string; excerpt: string; author: string; tags: string[];
   startsAt: string; endsAt: string | null; timezone: string; allDay: boolean; venue: EventVenue; registrationUrl: string;
   publishedAt: string | null; createdAt: string; updatedAt: string;
-  coverImage: { url: string; alt: string; width: number; height: number } | null;
+  coverImage: CoverImage | null;
 };
 /**
  * One published event with its Markdown `content` and SEO fields, as returned
@@ -35,7 +44,7 @@ export type CmsEvent = {
  */
 export type CmsEventDetail = CmsEvent & {
   content: string; seoTitle: string; seoDescription: string; seoTags: string[];
-  socialImage: { url: string; alt: string; width: number; height: number } | null;
+  socialImage: CoverImage | null;
 };
 /** A collection's stable ID and name. Pass `id` to `collectionArticles()`. */
 export type Collection = { id: string; applicationId: string; name: string; slug: string };
@@ -64,6 +73,13 @@ export type PublicImage = {
   width: number; height: number; mimeType: string;
   /** When the image was uploaded to Parallax, as a UTC ISO 8601 date-time. */
   createdAt: string; updatedAt: string; url: string;
+  /**
+   * Smaller WebP copies of the image, narrowest first: 480, 1024 and 2048
+   * pixels wide, whichever are narrower than the image. `url`, `width` and
+   * `height` above are the full-size image and are not repeated here. Pick
+   * one with `sizedSource()` or `sizedUrl()`.
+   */
+  sizes: ImageSize[];
 };
 /** An image folder the Editor has shared with this application. Pass `id` to `folderImages()`. */
 export type SharedFolder = { id: string; name: string };
@@ -97,7 +113,8 @@ export type FolderImagesOptions = FolderImageFilter & {
   /** `true` adds `filters` to the page: the choices for a filter panel, with counts. */
   includeFilters?: boolean;
 };
-const imageFields = "id title alt description tags credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url";
+const imageFields = "id title alt description tags credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes{width height url}";
+const coverFields = "url alt width height sizes{width height url}";
 
 /** The GraphQL `filter` for the filter parts of the options, or null when none is set. Checks what would otherwise cost a request to learn. */
 function folderFilter(options: FolderImagesOptions) {
@@ -167,7 +184,7 @@ export class ParallaxClient {
     const offset = (page - 1) * limit;
     if (offset > 1_000_000) throw new Error("Offset exceeds the server limit of 1,000,000.");
     const { articles } = await this.query<{ articles: Omit<CollectionArticlePage, "page" | "totalPages"> }>(
-      `query($collectionId:ID!,$tag:String,$limit:Int!,$offset:Int!){articles(collectionId:$collectionId,tag:$tag,limit:$limit,offset:$offset){total limit offset hasMore items{id applicationId collectionId title slug description excerpt author tags publishedAt createdAt updatedAt coverImage{url alt}}}}`,
+      `query($collectionId:ID!,$tag:String,$limit:Int!,$offset:Int!){articles(collectionId:$collectionId,tag:$tag,limit:$limit,offset:$offset){total limit offset hasMore items{id applicationId collectionId title slug description excerpt author tags publishedAt createdAt updatedAt coverImage{${coverFields}}}}}`,
       { collectionId: options.collectionId, tag: options.tag ?? "", limit, offset },
     );
     return { ...articles, page, totalPages: Math.ceil(articles.total / articles.limit) };
@@ -181,7 +198,7 @@ export class ParallaxClient {
     if (!options?.applicationId) throw new Error("article() needs applicationId: the application's ID from Applications in the CMS, not its client ID.");
     if (!options.slug) throw new Error("article() needs the article's slug.");
     const { article } = await this.query<{ article: Article | null }>(
-      `query($applicationId:ID!,$slug:String!){article(applicationId:$applicationId,slug:$slug){id applicationId collectionId title slug description excerpt author tags content seoTitle seoDescription seoTags publishedAt createdAt updatedAt coverImage{url alt width height} socialImage{url alt width height}}}`,
+      `query($applicationId:ID!,$slug:String!){article(applicationId:$applicationId,slug:$slug){id applicationId collectionId title slug description excerpt author tags content seoTitle seoDescription seoTags publishedAt createdAt updatedAt coverImage{${coverFields}} socialImage{${coverFields}}}}`,
       { applicationId: options.applicationId, slug: options.slug },
     );
     return article;
@@ -198,7 +215,7 @@ export class ParallaxClient {
     const offset = (page - 1) * limit;
     if (offset > 1_000_000) throw new Error("Offset exceeds the server limit of 1,000,000.");
     const { events } = await this.query<{ events: Omit<EventPage, "page" | "totalPages"> }>(
-      `query($applicationId:ID,$when:EventWindow,$direction:SortDirection,$tag:String,$limit:Int!,$offset:Int!){events(applicationId:$applicationId,when:$when,direction:$direction,tag:$tag,limit:$limit,offset:$offset){total limit offset hasMore items{id applicationId title slug description excerpt author tags startsAt endsAt timezone allDay registrationUrl venue{name address city region postalCode} publishedAt createdAt updatedAt coverImage{url alt width height}}}}`,
+      `query($applicationId:ID,$when:EventWindow,$direction:SortDirection,$tag:String,$limit:Int!,$offset:Int!){events(applicationId:$applicationId,when:$when,direction:$direction,tag:$tag,limit:$limit,offset:$offset){total limit offset hasMore items{id applicationId title slug description excerpt author tags startsAt endsAt timezone allDay registrationUrl venue{name address city region postalCode} publishedAt createdAt updatedAt coverImage{${coverFields}}}}}`,
       { applicationId: options.applicationId ?? null, when: (options.when ?? "all").toUpperCase(), direction: options.direction?.toUpperCase() ?? null, tag: options.tag ?? "", limit, offset },
     );
     return { ...events, page, totalPages: Math.ceil(events.total / events.limit) };
@@ -211,7 +228,7 @@ export class ParallaxClient {
     if (!options?.applicationId) throw new Error("event() needs applicationId: the application's ID from Applications in the CMS, not its client ID.");
     if (!options.slug) throw new Error("event() needs the event's slug.");
     const { event } = await this.query<{ event: CmsEventDetail | null }>(
-      `query($applicationId:ID!,$slug:String!){event(applicationId:$applicationId,slug:$slug){id applicationId title slug description excerpt author tags content seoTitle seoDescription seoTags startsAt endsAt timezone allDay registrationUrl venue{name address city region postalCode} publishedAt createdAt updatedAt coverImage{url alt width height} socialImage{url alt width height}}}`,
+      `query($applicationId:ID!,$slug:String!){event(applicationId:$applicationId,slug:$slug){id applicationId title slug description excerpt author tags content seoTitle seoDescription seoTags startsAt endsAt timezone allDay registrationUrl venue{name address city region postalCode} publishedAt createdAt updatedAt coverImage{${coverFields}} socialImage{${coverFields}}}}`,
       { applicationId: options.applicationId, slug: options.slug },
     );
     return event;
