@@ -80,7 +80,7 @@ test("image metadata lookup sends ids in order and keeps null entries",async()=>
   }) as typeof fetch});
   const result=await client.images(["a","b"]);
   assert.deepEqual(requests[0].variables,{ids:["a","b"]});
-  assert.match(requests[0].query,/imagesByIds\(ids:\$ids\)\{id title alt description credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url\}/);
+  assert.match(requests[0].query,/imagesByIds\(ids:\$ids\)\{id title alt description credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes\{width height url\}\}/);
   assert.equal(result[0]?.alt,"Deck");assert.equal(result[1],null);
 });
 

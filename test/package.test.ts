@@ -11,7 +11,7 @@ import { buildClient, LICENSE, PUBLISHED_NAME, REGISTRY } from "../scripts/build
 const root = fileURLToPath(new URL("../", import.meta.url));
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 
-test("the published client is compiled ESM with types for . and ./captions, and nothing else", async t => {
+test("the published client is compiled ESM with types for ., ./captions and ./images, and nothing else", async t => {
   const work = mkdtempSync(join(tmpdir(), "parallax-client-"));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const { outDir, manifest } = buildClient(join(work, "dist"));
@@ -28,7 +28,7 @@ test("the published client is compiled ESM with types for . and ./captions, and 
   assert.equal(manifest.repository.url, "git+https://github.com/nodak-tech/parallax-cms-client.git");
   assert.equal(manifest.dependencies, undefined, "the client must stay free of runtime dependencies");
   assert.deepEqual(readdirSync(outDir).sort(), [
-    "CHANGELOG.md", "LICENSE", "README.md", "captions.d.ts", "captions.js", "index.d.ts", "index.js", "package.json",
+    "CHANGELOG.md", "LICENSE", "README.md", "captions.d.ts", "captions.js", "images.d.ts", "images.js", "index.d.ts", "index.js", "package.json",
   ]);
   for (const file of readdirSync(outDir)) {
     const text = readFileSync(join(outDir, file), "utf8");
@@ -49,12 +49,17 @@ test("the published client is compiled ESM with types for . and ./captions, and 
   assert.equal(typeof client.rehypeImageCaptions, "function");
   const captions = await import(entry("./captions"));
   assert.equal(captions.markdownImage({ url: "/media/1", alt: "A", caption: "B" }), '![A](/media/1 "B")');
+  const images = await import(entry("./images"));
+  assert.equal(images.sizedUrl, client.sizedUrl, "the helpers are one copy, whichever entry imports them");
+  assert.equal(images.sizedMediaUrl("/media/0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b", 1024), "/media/0f8c5e1a-2b7d-4c1e-9a3f-5d6e7f809a1b/1024");
+  assert.doesNotMatch(readFileSync(join(outDir, "images.js"), "utf8"), /^\s*import\s|\bfrom\s+["']|clientSecret/m, "./images stays free of the client and of dependencies");
 
   // A strict NodeNext consumer type-checks against the published declarations.
   writeFileSync(join(site, "package.json"), JSON.stringify({ name: "site", private: true, type: "module" }));
   writeFileSync(join(site, "check.ts"), [
     `import { ParallaxClient, type Article, type CmsEventDetail, type Collection } from "${PUBLISHED_NAME}";`,
     `import { rehypeImageCaptions } from "${PUBLISHED_NAME}/captions";`,
+    `import { sizedSource, sizedUrl, type ImageSize } from "${PUBLISHED_NAME}/images";`,
     `const cms = new ParallaxClient({ url: "https://cms.example", clientId: "id", clientSecret: "secret" });`,
     `const article: Article | null = await cms.article({ applicationId: "app", slug: "story" });`,
     `export const title: string | undefined = article?.title;`,
@@ -63,6 +68,10 @@ test("the published client is compiled ESM with types for . and ./captions, and 
     `const collection: Collection | null = await cms.collection({ applicationId: "app", slug: "news" });`,
     `if (collection) await cms.collectionArticles({ collectionId: collection.id });`,
     `export const plugin = rehypeImageCaptions;`,
+    `const copies: ImageSize[] = article?.coverImage?.sizes ?? [];`,
+    `export const cover = article?.coverImage ? sizedSource(article.coverImage, "100vw") : null;`,
+    `const [photo] = await cms.images(["id"]);`,
+    `export const thumbnail = photo ? sizedUrl(photo, 240) : copies[0]?.url;`,
   ].join("\n"));
   writeFileSync(join(site, "tsconfig.json"), JSON.stringify({
     compilerOptions: {

@@ -10,6 +10,9 @@
 # Application credentials cannot introspect the schema, so this file is also the
 # reference for writing your own query<T>() calls.
 
+"One smaller copy of an image: its real pixel size and its address, /media/{id}/{width}."
+type ImageSize { width: Int!, height: Int!, url: String! }
+
 type Image {
   id: ID!
   title: String!
@@ -33,6 +36,8 @@ type Image {
   createdAt: String!
   updatedAt: String!
   url: String!
+  "Smaller copies of the image, narrowest first: 480, 1024 and 2048 pixels wide, never wider than the image and never cropped. Empty when the image is too small to need any. Show these in pages and lists; url is the full-size image."
+  sizes: [ImageSize!]!
 }
 
 type Article {
