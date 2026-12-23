@@ -2,6 +2,14 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.5.0 (2026-12-23)
+
+- `folderImages()` can filter a shared folder: `tags` (up to 10, every tag by default or `match: "any"`), `year`, `location` and `timeZone`. Paging and `total` follow the filter.
+- `folderImages({ includeFilters: true })` also returns `filters`: the tags, years and locations a filter panel can offer, each with the number of photos a visitor would see after choosing it. The README has a copy-paste example under "Filter a gallery".
+- `PublicImage` now includes `tags`, so `images()` and `folderImages()` return each photo's tags.
+- New types: `FolderImageFilter`, `FolderImagesOptions`, `FilterChoice` and `FolderImageFilters`.
+- Filters need a Parallax CMS that has them. The hosted CMS does. If you run your own, update it before you use the new options; calls without them work as before.
+
 ## 0.4.0 (2026-12-22)
 
 - `PublicImage` now includes `camera`, `lens`, `latitude` and `longitude`, so `images()` and `folderImages()` return them. Parallax now keeps these from an uploaded photo when the Editor chooses to save them. `camera` and `lens` are empty strings when not set; `latitude` and `longitude` are degrees, or both `null`.
