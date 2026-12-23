@@ -20,11 +20,24 @@ export type SizedImage = { url: string; width: number; sizes?: readonly { width:
 /** The widest copy Parallax makes. A wider original is the archive copy and is not meant for a page. */
 const WIDEST_COPY = 2048;
 
+// A choice is written into `srcSet` as "address width", separated by commas,
+// so only a whole width and an address with no space in it and no comma at
+// either end can go there. Parallax addresses always pass. Anything else is
+// left out rather than allowed to change what the list says.
+function usable(size: unknown): size is { width: number; url: string } {
+  if (typeof size !== "object" || size === null) return false;
+  const { width, url } = size as { width?: unknown; url?: unknown };
+  return Number.isInteger(width) && (width as number) > 0
+    && typeof url === "string" && url !== "" && !/\s/.test(url) && !url.startsWith(",") && !url.endsWith(",");
+}
+
 // What a page chooses between: the smaller sizes, and the image itself only
 // when it is no wider than the widest copy.
 function candidates(image: SizedImage): { width: number; url: string }[] {
-  const sizes = [...image.sizes ?? []].sort((a, b) => a.width - b.width);
-  return image.width <= WIDEST_COPY ? [...sizes, { width: image.width, url: image.url }] : sizes;
+  const listed: readonly unknown[] = Array.isArray(image.sizes) ? image.sizes : [];
+  const sizes = listed.filter(usable).map(({ width, url }) => ({ width, url })).sort((a, b) => a.width - b.width);
+  const whole = { width: image.width, url: image.url };
+  return image.width <= WIDEST_COPY && usable(whole) ? [...sizes, whole] : sizes;
 }
 
 /**

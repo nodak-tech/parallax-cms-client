@@ -7,6 +7,7 @@
 - Images now come with smaller sizes. Parallax stores WebP copies 480, 1024 and 2048 pixels wide beside every photo, and `PublicImage`, `coverImage` and `socialImage` list them as `sizes: { width, height, url }[]`, narrowest first. `url` is still the full-size image.
 - New helpers pick the right size for you: `sizedSource(image, shown)` gives an `<img>` its `src`, `srcSet` and `sizes`; `sizedUrl(image, width)` gives one address for a picture drawn that wide; `sizedMediaUrl(url, width)` adds a width to a `/media/{id}` address, for pictures inside `content`. They are also exported from `@nodak-tech/parallax-cms-client/images`, which is safe to import in browser code.
 - `coverImage` on `collectionArticles()` items now has `width`, `height` and `sizes` as well as `url` and `alt`. The new `CoverImage` type names that shape.
+- README: the article example now passes other addresses through react-markdown's `defaultUrlTransform`. The earlier example replaced that check, so a `javascript:` link written in an article could reach the page as a working link on React 18. If you copied the earlier example, add `defaultUrlTransform(url)` as shown under "Pictures and captions" in the README.
 - Needs a Parallax CMS that has image sizes. If you run your own, update it before you upgrade, or queries that read an image fail with "Cannot query field".
 
 ## 0.4.0 (2026-12-22)

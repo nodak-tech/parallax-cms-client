@@ -156,7 +156,7 @@ Things to know:
 Put `CMS_URL` in front of `/media/` addresses when you render, and ask for a width with `sizedMediaUrl()` so readers do not download the full-size photo (see [Image sizes](#image-sizes)). Most Markdown renderers show a title only as a tooltip. `rehypeImageCaptions` turns a captioned picture that stands alone in its paragraph into a `<figure>` with a visible `<figcaption>`:
 
 ```tsx
-import ReactMarkdown from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { rehypeImageCaptions } from "@nodak-tech/parallax-cms-client/captions";
 import { sizedMediaUrl } from "@nodak-tech/parallax-cms-client/images";
@@ -167,13 +167,15 @@ export function Body({ content }: { content: string }) {
       remarkPlugins={[remarkGfm]}
       rehypePlugins={[rehypeImageCaptions]}
       skipHtml
-      urlTransform={url => (url.startsWith("/media/") ? `${process.env.CMS_URL}${sizedMediaUrl(url, 1024)}` : url)}
+      urlTransform={url => (url.startsWith("/media/") ? `${process.env.CMS_URL}${sizedMediaUrl(url, 1024)}` : defaultUrlTransform(url))}
     >
       {content}
     </ReactMarkdown>
   );
 }
 ```
+
+Keep `defaultUrlTransform` for every other address. Your own `urlTransform` replaces react-markdown's built-in check, and without it a `javascript:` link written in an article would reach the page as a working link.
 
 It works with react-markdown or any unified/rehype pipeline, and it has no dependencies. The caption is added as text, so it is escaped. Pictures inside a sentence keep their tooltip. The `/captions` entry has no client or credentials in it, so it is safe to import anywhere.
 
@@ -257,6 +259,7 @@ Things to know:
 - A copy keeps the shape of the photo. Crop with CSS, such as `object-fit: cover`.
 - A size address follows the same rules as `url`: it works only while the image is public.
 - If you use an image optimizer such as `next/image`, give it the 2048 copy, `sizedMediaUrl(image.url, 2048)`, not `url`. The optimizer then downloads a few hundred KB from Parallax instead of several MB each time it makes a size.
+- An optimizer or CDN keeps its own copies. When an image is made private, Parallax's addresses stop at once, but a copy your site already made can stay visible until your cache lets it go (`minimumCacheTTL` in Next.js). Keep that time short if pictures on your site may be taken down. The refresh route in [Caching and refresh](#caching-and-refresh) updates pages, not an optimizer's stored pictures.
 - The helpers are also at `@nodak-tech/parallax-cms-client/images`, which has no client or credentials in it and is safe to import in browser code.
 
 ## Photo galleries from a shared folder
@@ -345,7 +348,7 @@ If you are an assistant adding Parallax to a website, follow these rules:
 3. **Do not expose the values to the browser.** No `NEXT_PUBLIC_`, `VITE_` or `PUBLIC_` prefix on any of them.
 4. **Create one client per server process** and reuse it, so the token is shared.
 5. **Handle `null`.** `article()`, `event()` and `collection()` return `null` for anything not published. Show a 404 page. Entries from `images()` can be `null` too.
-6. **Treat content as untrusted.** Render `content` with a Markdown renderer that skips raw HTML (`skipHtml` in react-markdown) or sanitizes its output. Render every other field as plain text.
+6. **Treat content as untrusted.** Render `content` with a Markdown renderer that skips raw HTML (`skipHtml` in react-markdown) or sanitizes its output. If you give react-markdown your own `urlTransform`, pass every address that is not `/media/` through `defaultUrlTransform`, or unsafe links such as `javascript:` get through. Render every other field as plain text.
 7. **Show smaller image sizes.** Never put an image's `url` straight into an `<img>`: it is the full-size photo. Use `sizedSource()` or `sizedUrl()` for images and covers, and `sizedMediaUrl()` for pictures in `content`. See [Image sizes](#image-sizes).
 8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.

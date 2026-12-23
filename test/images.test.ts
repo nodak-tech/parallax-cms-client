@@ -40,6 +40,31 @@ test("sizedSource() gives an img its src, srcSet and sizes, or only src when the
   for (const shown of ["", "  "]) assert.throws(() => sizedSource(photo, shown), /needs how wide the picture is shown/);
 });
 
+test("an address or width that would change what srcSet says is left out", () => {
+  const good = { width: 1024, url: `${url}/1024` };
+  const untyped = (sizes: unknown) => ({ url, width: 5568, sizes }) as Parameters<typeof sizedSource>[0];
+  // A space ends an address in srcSet and a comma at either end starts a new entry, so each of these could add an address of its own.
+  for (const bad of [
+    { width: 480, url: `${url}/480 1w, https://elsewhere.example/x` },
+    { width: 480, url: `${url}/480\thttps://elsewhere.example/x` },
+    { width: 480, url: `,https://elsewhere.example/x` },
+    { width: 480, url: `${url}/480,` },
+    { width: "480w, https://elsewhere.example/x 9999", url: `${url}/480` },
+    { width: 480.5, url: `${url}/480` }, { width: 0, url: `${url}/480` }, { width: 480, url: "" }, { width: 480 }, null, "text",
+  ]) {
+    assert.deepEqual(sizedSource(untyped([bad, good, { width: 2048, url: `${url}/2048` }]), "100vw"),
+      { src: `${url}/1024`, srcSet: `${url}/1024 1024w, ${url}/2048 2048w`, sizes: "100vw" }, JSON.stringify(bad));
+    assert.equal(sizedUrl(untyped([bad, good]), 100), `${url}/1024`, JSON.stringify(bad));
+  }
+  // Something that is not a list of sizes counts as no sizes: the image's own address is the answer.
+  for (const sizes of ["text", 7, {}, null]) {
+    assert.deepEqual(sizedSource(untyped(sizes), "100vw"), { src: url });
+    assert.equal(sizedUrl(untyped(sizes), 100), url);
+  }
+  // A comma inside an address is ordinary and stays.
+  assert.equal(sizedSource(untyped([{ width: 480, url: `${url}/480?a=1,2` }, good]), "100vw").srcSet, `${url}/480?a=1,2 480w, ${url}/1024 1024w`);
+});
+
 test("sizedMediaUrl() adds a width to Parallax image addresses and leaves every other address alone", () => {
   assert.equal(sizedMediaUrl(`/media/${id}`, 1024), `/media/${id}/1024`);
   assert.equal(sizedMediaUrl(url, 2048), `${url}/2048`);
