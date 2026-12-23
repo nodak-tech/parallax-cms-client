@@ -2,7 +2,7 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
-## 0.5.0 (2026-12-23)
+## 0.6.0 (2026-12-23)
 
 - `folderImages()` can filter a shared folder: `tags` (up to 10, every tag by default or `match: "any"`), `year`, `location` and `timeZone`. Paging and `total` follow the filter.
 - `folderImages({ includeFilters: true })` also returns `filters`: the tags, years and locations a filter panel can offer, each with the number of photos a visitor would see after choosing it. The README has a copy-paste example under "Filter a gallery".
