@@ -116,13 +116,21 @@ export type FolderImagesOptions = FolderImageFilter & {
 const imageFields = "id title alt description tags credit license licenseUrl takenAt location camera lens latitude longitude width height mimeType createdAt updatedAt url sizes{width height url}";
 const coverFields = "url alt width height sizes{width height url}";
 
-/** The GraphQL `filter` for the filter parts of the options, or null when none is set. Checks what would otherwise cost a request to learn. */
+/**
+ * The GraphQL `filter` for the filter parts of the options, or null when none is set.
+ * A website usually fills these from its page address, which a visitor writes, so
+ * every part is checked for type and size here and nothing unexpected reaches the CMS.
+ */
 function folderFilter(options: FolderImagesOptions) {
   const { tags, match, year, location, timeZone } = options;
   if (tags !== undefined && (!Array.isArray(tags) || tags.some(tag => typeof tag !== "string"))) throw new Error('tags must be an array of tag names, such as ["game day"]. For one tag, pass an array with one name.');
   if (tags && tags.length > 10) throw new Error(`folderImages() takes at most 10 tags, and ${tags.length} were passed.`);
+  if (tags?.some(tag => !tag.trim() || tag.trim().length > 80)) throw new Error("Each tag must be 1 to 80 characters, the same as an image tag. Use values from filters.tags.");
   if (match !== undefined && match !== "all" && match !== "any") throw new Error('match must be "all" (photos with every tag) or "any" (photos with at least one).');
   if (year !== undefined && (!Number.isInteger(year) || year < 1800 || year > 2200)) throw new Error("year must be a whole year from 1800 to 2200, such as 2026. Use a value from filters.years.");
+  if (location !== undefined && typeof location !== "string") throw new Error('location must be one location as text, such as "Ralph Engelstad Arena". Use a value from filters.locations.');
+  if (location && location.trim().length > 300) throw new Error("location is longer than 300 characters, the longest an image location can be. Use a value from filters.locations.");
+  if (timeZone !== undefined && (typeof timeZone !== "string" || timeZone.length > 100)) throw new Error('timeZone must be an IANA time zone name, such as "America/Chicago". Leave it out for UTC.');
   const filter = {
     ...(tags?.length ? { tags } : {}),
     ...(match === "any" ? { match: "ANY" } : {}),

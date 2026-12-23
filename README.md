@@ -311,6 +311,9 @@ Things to know:
 - **Choices come most used first**, years newest first, at most 100 tags and 100 locations. If your editors use many one-off tags, show only tags with a `count` of 2 or more.
 - **Send a `value` back exactly as listed.** Matching ignores capital letters.
 - **Keep the visitor's choices in the page address**, such as `?tag=game+day&year=2026`, so a filtered view can be shared and works without JavaScript. Check values from the address before you use them: `year` must be a whole number.
+- **Treat every value as text from outside.** Tags and locations are written by Editors and by AI assistants, and the page address is written by the visitor. Show them as plain text, and build links with `URLSearchParams` or `encodeURIComponent`, never by joining strings into HTML. The client refuses a tag over 80 characters, a location over 300, and a value of the wrong type before any request.
+- **Tags are shown to your visitors.** Every tag on a public photo in the folder can appear in the panel, so tell your editors. They tidy tags in Parallax under Media, Manage tags.
+- **Visitors choose the filter, so cache by address.** Each new combination is a request to Parallax, and all requests share your credentials' 600 a minute. Cache every filtered page under its own address, as you do for other pages.
 - **Leave `includeFilters` out on pages with no panel.** The choices are only worked out when asked for.
 - A photo's year comes from `takenAt`, or `createdAt` when it has none, the same date the order uses.
 - A filter that matches nothing gives an empty page, not an error.

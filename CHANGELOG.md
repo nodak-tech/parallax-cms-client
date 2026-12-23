@@ -8,6 +8,7 @@
 - `folderImages({ includeFilters: true })` also returns `filters`: the tags, years and locations a filter panel can offer, each with the number of photos a visitor would see after choosing it. The README has a copy-paste example under "Filter a gallery".
 - `PublicImage` now includes `tags`, so `images()` and `folderImages()` return each photo's tags.
 - New types: `FolderImageFilter`, `FolderImagesOptions`, `FilterChoice` and `FolderImageFilters`.
+- Filter values usually come from the page address, which a visitor writes, so the client checks their type and size before any request and says what to pass instead.
 - Filters need a Parallax CMS that has them. The hosted CMS does. If you run your own, update it before you use the new options; calls without them work as before.
 
 ## 0.5.0 (2026-12-22)

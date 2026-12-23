@@ -235,5 +235,10 @@ test("folderImages() filters by tag, year and location and returns the choices f
   await assert.rejects(client.folderImages({folderId:"f",tags:Array.from({length:11},(_,i)=>`t${i}`)}),/at most 10 tags, and 11 were passed/);
   await assert.rejects(client.folderImages({folderId:"f",match:"ANY" as never}),/match must be "all"/);
   for(const year of [1799,2026.5,"2026" as never])await assert.rejects(client.folderImages({folderId:"f",year}),/year must be a whole year from 1800 to 2200/);
+  // A website fills these from its page address, so a value of the wrong type or size is refused here, not sent on.
+  for(const tags of [[""],["  "],["x".repeat(81)]])await assert.rejects(client.folderImages({folderId:"f",tags}),/Each tag must be 1 to 80 characters/);
+  for(const location of [["Fargo"],{$ne:""},7])await assert.rejects(client.folderImages({folderId:"f",location:location as never}),/location must be one location as text/);
+  await assert.rejects(client.folderImages({folderId:"f",location:"x".repeat(301)}),/location is longer than 300 characters/);
+  for(const timeZone of [["UTC"],{},"x".repeat(101)])await assert.rejects(client.folderImages({folderId:"f",timeZone:timeZone as never,includeFilters:true}),/timeZone must be an IANA time zone name/);
   assert.equal(requests.length,before);
 });
