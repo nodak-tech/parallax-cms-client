@@ -85,8 +85,16 @@ function waitSeconds(response: Response, sent?: unknown) {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
+/** Redirects are not followed. In some runtimes one arrives without its status, as 0. */
+function redirectError({ status, type }: Response) {
+  if (type !== "opaqueredirect" && (status < 300 || status > 399)) return;
+  return new ParallaxFormError("unexpected_response", "The client's url answered with a redirect, so the form was not sent on.", { status: status || 302, fix: "Set the client's url to the final address of your Parallax CMS, starting with https://." });
+}
+
 /** The error in Parallax's answer. Something in between, such as a proxy, may have answered instead, without one. */
 export async function formResponseError(response: Response) {
+  const redirect = redirectError(response);
+  if (redirect) return redirect;
   const error = record((await readRecord(response)).error);
   const code = text(error.code), message = text(error.message);
   if (!code || !message) {
@@ -110,6 +118,8 @@ export async function formReceipt(response: Response) {
 
 /** A refused request for a forms token. The answer is OAuth's, not the forms API's. */
 export function formTokenError(response: Response) {
+  const redirect = redirectError(response);
+  if (redirect) return redirect;
   const { status } = response, message = `Unable to obtain a forms token (${status}).`;
   if (status === 429) return new ParallaxFormError("rate_limited", message, { status, retryAfter: waitSeconds(response), fix: "Create one ParallaxClient and reuse it, so its token is shared." });
   if (status >= 500) return new ParallaxFormError("temporarily_unavailable", message, { status, retryAfter: waitSeconds(response) });

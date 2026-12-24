@@ -382,7 +382,7 @@ Things to know:
 | `unauthenticated` | 401, or 4xx for a token | Check `CMS_URL`, `CMS_CLIENT_ID` and `CMS_CLIENT_SECRET`. |
 | `temporarily_unavailable` | 5xx | Already tried twice. Ask the visitor to try again later. |
 | `network_error` | 0 | Parallax could not be reached, or did not answer in time. Already tried twice. |
-| `unexpected_response` | any | Something other than Parallax answered. Check `CMS_URL`. |
+| `unexpected_response` | any | Something other than Parallax answered, or `CMS_URL` redirects. Set it to the final address of your CMS. A form never follows a redirect, so what a visitor wrote goes nowhere else. |
 
 ### Form limits
 
@@ -395,6 +395,8 @@ Things to know:
 | Submissions to all forms of an application | 1,000 a day (UTC) |
 | Test submissions of an application | 100 a day (UTC) |
 | Requests to a form, counting refused ones | 300 a minute |
+| Stored submissions of an application | 10,000 |
+| Stored submissions of all your applications | 25,000 |
 
 ### Without this client
 

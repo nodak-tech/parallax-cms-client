@@ -160,9 +160,13 @@ const tokenUses = {
   forms: { scope: "forms:submit", path: "/api/v1/forms" },
 };
 type TokenUse = keyof typeof tokenUses;
-/** A visitor is waiting for the answer, so a form request gives up instead of hanging. */
-const FORM_TIMEOUT_MS = 10_000;
-const FORM_RETRY_DELAY_MS = 500;
+const FORM_TIMEOUT_MS = 10_000, FORM_RETRY_DELAY_MS = 500;
+/**
+ * A visitor is waiting for the answer, so a form request gives up instead of
+ * hanging. It never follows a redirect: that would send what the visitor wrote
+ * on to wherever it points, even to another host or without encryption.
+ */
+const formRequest = () => ({ signal: AbortSignal.timeout(FORM_TIMEOUT_MS), redirect: "manual" as const });
 
 /**
  * Server-side client. Never bundle application credentials into browser JavaScript.
@@ -189,7 +193,7 @@ export class ParallaxClient {
           Authorization: `Basic ${Buffer.from(`${encodeURIComponent(this.options.clientId)}:${encodeURIComponent(this.options.clientSecret)}`).toString("base64")}`,
         },
         body: new URLSearchParams({ grant_type: "client_credentials", scope, resource: `${this.options.url}${path}` }),
-        ...(use === "forms" ? { signal: AbortSignal.timeout(FORM_TIMEOUT_MS) } : {}),
+        ...(use === "forms" ? formRequest() : {}),
       });
       if (!response.ok) throw use === "forms" ? formTokenError(response) : new Error(`Unable to obtain an access token (${response.status}). Check application credentials.`);
       const { access_token: value, expires_in: seconds } = await readRecord(response);
@@ -350,7 +354,7 @@ export class ParallaxClient {
       try {
         const token = await this.accessToken("forms");
         const response = await (this.options.fetch || fetch)(`${this.options.url}/api/v1/forms/${formKey}/submissions`, {
-          method: "POST", cache: "no-store", body, signal: AbortSignal.timeout(FORM_TIMEOUT_MS),
+          method: "POST", cache: "no-store", body, ...formRequest(),
           headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "Idempotency-Key": idempotencyKey },
         });
         if (response.ok) return await formReceipt(response);

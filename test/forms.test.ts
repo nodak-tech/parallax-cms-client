@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { ParallaxClient, ParallaxFormError, type FormSubmissionInput } from "@nodak-tech/parallax-cms-client";
 
 const receipt = { id: "3f0c9b1e-7a54-4d0e-9d7c-1f2a3b4c5d6e", status: "accepted", formKey: "contact", receivedAt: "2026-12-24T15:00:00.000Z" };
@@ -143,6 +145,28 @@ test("a refused token request says what to check, and nothing is submitted", asy
   const busy = setup({ tokens: [() => new Response(null, { status: 503 })] });
   assert.deepEqual(await busy.cms.submitForm("contact", { fields }), receipt);
   assert.deepEqual([busy.sent.length, busy.tokenRequests.length], [1, 2]);
+});
+
+test("a redirect is refused, so a visitor's answers never go to another address", async t => {
+  const reached: string[] = [];
+  const listen = async (handler: Parameters<typeof createServer>[1]) => {
+    const server = createServer(handler).listen(0, "127.0.0.1");
+    await new Promise(resolve => server.once("listening", resolve));
+    t.after(() => { server.closeAllConnections(); server.close(); });
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  };
+  const elsewhere = await listen((request, response) => { reached.push(request.url!); response.end("{}"); });
+  for (const redirected of ["/api/auth/oauth2/token", "/api/v1/forms/contact/submissions"]) for (const status of [301, 307, 308]) {
+    const url = await listen((request, response) => {
+      request.resume();
+      if (request.url === redirected) response.writeHead(status, { location: `${elsewhere}${request.url}` }).end();
+      else response.setHeader("content-type", "application/json").end(JSON.stringify({ access_token: "token", expires_in: 900 }));
+    });
+    const error = await failure(new ParallaxClient({ url, clientId: "id", clientSecret: "top-secret" }).submitForm("contact", { fields }));
+    assert.deepEqual([error.code, error.status], ["unexpected_response", status]);
+    assert.match(error.message, /redirect.*final address/);
+  }
+  assert.deepEqual(reached, []);
 });
 
 test("mistakes in the call fail with the API's codes before anything is sent", async () => {
