@@ -1,6 +1,6 @@
 # Parallax CMS client
 
-Read your published Parallax CMS content from your website's server: articles, collections, events and images. The client signs in, renews its token and gives you typed results.
+Read your published Parallax CMS content from your website's server: articles, collections, events and images. Send your website's forms to Parallax with the same client. It signs in, renews its token and gives you typed results.
 
 - Runs on your server only. It needs Node 20 or later.
 - Fully typed, with no runtime dependencies.
@@ -319,6 +319,100 @@ Things to know:
 - A filter that matches nothing gives an empty page, not an error.
 - Filters need a Parallax CMS from 2026-12-23 or later. The hosted CMS has them.
 
+## Forms
+
+Send a contact or registration form to Parallax. The page and its design stay yours: the visitor posts to your server, and your server passes the answers on with `submitForm()`.
+
+First create the form in Parallax, on the application your credentials belong to. Each form has a key, such as `contact`. Then handle the post. This is a Next.js route, and any server framework works the same way:
+
+```ts
+import { ParallaxClient, ParallaxFormError } from "@nodak-tech/parallax-cms-client";
+
+const cms = new ParallaxClient({
+  url: process.env.CMS_URL!,
+  clientId: process.env.CMS_CLIENT_ID!,
+  clientSecret: process.env.CMS_CLIENT_SECRET!,
+});
+
+// app/contact/submit/route.ts
+export async function POST(request: Request) {
+  const form = await request.formData();
+  const text = (name: string) => String(form.get(name) ?? "");
+  try {
+    await cms.submitForm("contact", {
+      fields: { name: text("name"), email: text("email"), message: text("message") },
+      pageUrl: "https://www.example.com/contact", // optional: the page the form is on
+    });
+  } catch (error) {
+    if (!(error instanceof ParallaxFormError)) throw error;
+    // error.fields is { email: "Enter one valid email address." }: show each one beside its field.
+    if (error.code === "validation_failed") return Response.json({ fields: error.fields }, { status: 422 });
+    console.error(error); // The code and the fix. It never contains what the visitor wrote.
+    return Response.json({ message: "We could not send your message. Please try again in a few minutes." }, { status: 503 });
+  }
+  return Response.json({ message: "Thanks, we got your message." });
+}
+```
+
+A stored submission comes back as `{ id, status, formKey, receivedAt }`.
+
+Things to know:
+
+- **Show the same thank-you for every `status`.** `accepted` is a normal submission, `flagged` looks like spam and `test` is a test. All three are stored. Telling a spammer that they were flagged helps them.
+- **Name each field you send.** Do not pass on everything in the request, because frameworks add hidden fields of their own. A field name starts with a letter and has letters, numbers, `-` and `_`.
+- **A value is text or a list of texts.** Use a list for checkboxes: `form.getAll("topics").map(String)`. Send numbers and true or false as text. Files cannot be sent.
+- **Your form's address is public**, so anyone can post to it. Limit how often one visitor can submit, with your host's or framework's rate limiting. Otherwise a flood can use up the limits below for everyone.
+- **Try it with `test: true`.** Parallax checks and stores the submission as a test, and deletes it after 24 hours.
+- **`submitForm()` retries for you, once**, after a network error, a 5xx answer or an expired token. It sends the same idempotency key, so the submission is stored once. Each request gives up after 10 seconds.
+- **To catch double clicks too**, disable the button while sending, or pass your own `idempotencyKey`. Put a new `crypto.randomUUID()` in a hidden input each time you render the form, and pass it on. Do this only on a page that is rendered for each visitor. On a cached page every visitor would send the same key, and only the first would get through.
+
+### Form errors
+
+`submitForm()` throws a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields` and `retryAfter` (seconds). Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
+
+| `code` | `status` | What to do |
+| --- | --- | --- |
+| `validation_failed` | 422 | Show each entry in `fields` beside its field. At most 20 are listed. |
+| `rate_limited` | 429 | Wait `retryAfter` seconds. `message` says which limit was reached. |
+| `form_paused` | 409 | Tell visitors the form is closed, or resume it in Parallax. |
+| `form_not_found` | 404 | Check the form's key. `fix` lists the keys your application has. |
+| `idempotency_conflict` | 409 | The key was used for a different submission. Use a new one. |
+| `storage_limit_reached` | 429 | Delete old submissions in Parallax. |
+| `payload_too_large` | 413 | Shorten the answers. |
+| `unauthenticated` | 401, or 4xx for a token | Check `CMS_URL`, `CMS_CLIENT_ID` and `CMS_CLIENT_SECRET`. |
+| `temporarily_unavailable` | 5xx | Already tried twice. Ask the visitor to try again later. |
+| `network_error` | 0 | Parallax could not be reached, or did not answer in time. Already tried twice. |
+| `unexpected_response` | any | Something other than Parallax answered. Check `CMS_URL`. |
+
+### Form limits
+
+| Limit | Value |
+| --- | --- |
+| One submission | 32 KiB and 50 fields |
+| One text | 5,000 characters |
+| One list | 20 texts of 500 characters |
+| Submissions to a form | 30 a minute |
+| Submissions to all forms of an application | 1,000 a day (UTC) |
+| Test submissions of an application | 100 a day (UTC) |
+| Requests to a form, counting refused ones | 300 a minute |
+
+### Without this client
+
+Any language can submit with two requests. Ask for a forms token, then send the answers. Keep the token and use it for 15 minutes, because Parallax answers only 20 token requests a minute from one server.
+
+```sh
+TOKEN=$(curl -s -u "$CMS_CLIENT_ID:$CMS_CLIENT_SECRET" "$CMS_URL/api/auth/oauth2/token" \
+  -d grant_type=client_credentials -d scope=forms:submit \
+  --data-urlencode "resource=$CMS_URL/api/v1/forms" | jq -r .access_token)
+
+curl -s "$CMS_URL/api/v1/forms/contact/submissions" \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -d '{"fields":{"name":"Ada","email":"ada@example.com","message":"Hello!"},"test":true}'
+```
+
+A stored submission answers 201, or 200 when the same key and body were sent before. Anything else is `{ "error": { "code", "message", "fix", "fields", "retryAfter" } }`, with the codes above.
+
 ## Your own queries
 
 When the methods above do not cover a field you need, write the GraphQL yourself:
@@ -371,6 +465,9 @@ Every method throws an `Error` whose message says what went wrong:
 | `No folder named "..." is shared with this application. ...` | Share the folder in Media, or check the name. |
 | `Too many requests. Try again in N seconds.` | Wait that long, then retry. Cache more. |
 | `Content request failed (<status>).` | Parallax could not answer. Retry later. |
+| `Unable to obtain a forms token (<status>). ...` | Check the credentials, as above. If reading content works, your Parallax CMS does not have website forms yet. |
+
+`submitForm()` throws a `ParallaxFormError` with a `code`. See [Form errors](#form-errors).
 
 A missing or unpublished article, event or collection is not an error. Those return `null`.
 
@@ -390,13 +487,14 @@ If you are an assistant adding Parallax to a website, follow these rules:
 8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
 10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-11. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
+11. **Submit forms from the server**, never from browser code. Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
+12. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.6.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.7.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

@@ -1,0 +1,165 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { ParallaxClient, ParallaxFormError, type FormSubmissionInput } from "@nodak-tech/parallax-cms-client";
+
+const receipt = { id: "3f0c9b1e-7a54-4d0e-9d7c-1f2a3b4c5d6e", status: "accepted", formKey: "contact", receivedAt: "2026-12-24T15:00:00.000Z" };
+const fields = { name: "Ada", topics: ["Tickets", "Volunteering"] };
+type Sent = { url: string; headers: Headers; body: string };
+type Answer = () => Response | Promise<Response>;
+
+/** A client whose submissions get `answers` in turn (then receipts), and whose token requests get `tokens` in turn (then tokens). */
+function setup({ answers = [], tokens = [], now }: { answers?: Answer[]; tokens?: Answer[]; now?: () => number } = {}) {
+  const sent: Sent[] = [], tokenRequests: URLSearchParams[] = [];
+  const cms = new ParallaxClient({
+    url: "https://cms.example/", clientId: "id", clientSecret: "top-secret", now,
+    fetch: (async (url, init) => {
+      if (String(url).endsWith("/oauth2/token")) {
+        const request = new URLSearchParams(String(init?.body));
+        tokenRequests.push(request);
+        return await tokens.shift()?.() ?? Response.json({ access_token: `${request.get("scope")}-${tokenRequests.length}`, expires_in: 900 });
+      }
+      if (String(url).endsWith("/api/graphql")) return Response.json({ data: { token: new Headers(init?.headers).get("authorization") } });
+      sent.push({ url: String(url), headers: new Headers(init?.headers), body: String(init?.body) });
+      return await answers.shift()?.() ?? Response.json(receipt, { status: 201 });
+    }) as typeof fetch,
+  });
+  return { cms, sent, tokenRequests };
+}
+const refuse = (status: number, error: Record<string, unknown>, headers?: Record<string, string>): Answer => () => Response.json({ error }, { status, headers });
+async function failure(promise: Promise<unknown>) {
+  const error = await promise.then(() => assert.fail("submitForm() should have failed"), error => error);
+  assert.ok(error instanceof ParallaxFormError && error instanceof Error, String(error));
+  assert.equal(error.name, "ParallaxFormError");
+  assert.equal(JSON.stringify([error, error.message]).includes("top-secret"), false);
+  return error;
+}
+
+test("submitForm() sends the answers with a forms token and returns the receipt", async () => {
+  const { cms, sent, tokenRequests } = setup();
+  const result = await cms.submitForm("contact", { fields, pageUrl: "https://www.example.com/contact", test: true, idempotencyKey: "visit-1" });
+  assert.deepEqual(result, receipt);
+  assert.deepEqual(Object.fromEntries(tokenRequests[0]), { grant_type: "client_credentials", scope: "forms:submit", resource: "https://cms.example/api/v1/forms" });
+  assert.equal(sent[0].url, "https://cms.example/api/v1/forms/contact/submissions");
+  assert.deepEqual(JSON.parse(sent[0].body), { fields, pageUrl: "https://www.example.com/contact", test: true });
+  assert.equal(sent[0].headers.get("authorization"), "Bearer forms:submit-1");
+  assert.equal(sent[0].headers.get("idempotency-key"), "visit-1");
+  assert.equal(sent[0].headers.get("content-type"), "application/json");
+});
+
+test("reading and submitting never share a token, and each is reused until shortly before it expires", async () => {
+  let now = 0;
+  const { cms, sent, tokenRequests } = setup({ now: () => now });
+  await Promise.all([cms.submitForm("contact", { fields }), cms.submitForm("contact", { fields }), cms.query("{ok}"), cms.query("{ok}")]);
+  assert.deepEqual(tokenRequests.map(request => request.get("scope")).sort(), ["content:read", "forms:submit"]);
+  assert.match((await cms.query<{ token: string }>("{ok}")).token, /^Bearer content:read-/);
+  assert.ok(sent.every(request => request.headers.get("authorization")!.startsWith("Bearer forms:submit-")));
+  now = 839_000;
+  await cms.submitForm("contact", { fields });
+  assert.equal(tokenRequests.length, 2);
+  now = 841_000;
+  await cms.submitForm("contact", { fields });
+  assert.equal(tokenRequests.length, 3);
+});
+
+test("each call gets its own idempotency key unless one is passed", async () => {
+  const { cms, sent } = setup();
+  await cms.submitForm("contact", { fields });
+  await cms.submitForm("contact", { fields });
+  const keys = sent.map(request => request.headers.get("idempotency-key")!);
+  assert.match(keys[0], /^[0-9a-f-]{36}$/);
+  assert.notEqual(keys[0], keys[1]);
+});
+
+test("a network error, a 5xx answer, a lost answer and an expired token are each tried once more with the same key and body", async () => {
+  const cases: Record<string, Answer> = {
+    network: () => { throw new TypeError("fetch failed"); },
+    busy: refuse(503, { code: "temporarily_unavailable", message: "Busy.", fix: "Try again.", retryAfter: 30 }),
+    proxy: () => new Response("<h1>Bad gateway</h1>", { status: 502 }),
+    lost: () => new Response(new ReadableStream({ start(controller) { controller.error(new TypeError("terminated")); } }), { status: 201 }),
+    expired: refuse(401, { code: "unauthenticated", message: "A valid forms token is required.", fix: "Request a token." }),
+  };
+  for (const [name, answer] of Object.entries(cases)) {
+    const { cms, sent, tokenRequests } = setup({ answers: [answer] });
+    assert.deepEqual(await cms.submitForm("contact", { fields }), receipt, name);
+    assert.equal(sent.length, 2, name);
+    assert.equal(sent[1].headers.get("idempotency-key"), sent[0].headers.get("idempotency-key"), name);
+    assert.equal(sent[1].body, sent[0].body, name);
+    assert.equal(tokenRequests.length, name === "expired" ? 2 : 1, name);
+  }
+});
+
+test("it gives up after the second failure", async () => {
+  const lost: Answer = () => { throw new TypeError("fetch failed"); };
+  const offline = setup({ answers: [lost, lost] });
+  const error = await failure(offline.cms.submitForm("contact", { fields }));
+  assert.deepEqual([error.code, error.status, offline.sent.length], ["network_error", 0, 2]);
+  assert.match(error.message, /could not be reached\. .*same idempotencyKey/);
+  assert.equal((error.cause as Error).message, "fetch failed");
+
+  const expired = refuse(401, { code: "unauthenticated", message: "A valid forms token is required." });
+  const revoked = setup({ answers: [expired, expired] });
+  assert.equal((await failure(revoked.cms.submitForm("contact", { fields }))).code, "unauthenticated");
+  assert.equal(revoked.sent.length, 2);
+});
+
+test("a refusal carries the code, fix, fields and wait, and is not retried", async () => {
+  const { cms, sent } = setup({ answers: [
+    refuse(422, { code: "validation_failed", message: "1 value is not valid.", fix: "Correct what is listed in `fields`.", fields: { email: "Enter one valid email address." } }),
+    refuse(429, { code: "rate_limited", message: "This form accepts 30 submissions a minute.", fix: "Wait 12 seconds.", limit: "form_per_minute", retryAfter: 12 }, { "Retry-After": "12" }),
+    refuse(409, { code: "a_code_added_later", message: "Something new." }),
+    () => new Response("Not here", { status: 404 }),
+    () => Response.json({ hello: "world" }),
+  ] });
+  const next = () => failure(cms.submitForm("contact", { fields }));
+  const invalid = await next();
+  assert.deepEqual([invalid.code, invalid.status, invalid.fields, invalid.retryAfter], ["validation_failed", 422, { email: "Enter one valid email address." }, undefined]);
+  assert.equal(invalid.message, "1 value is not valid. Correct what is listed in `fields`.");
+  assert.equal(invalid.fix, "Correct what is listed in `fields`.");
+  const limited = await next();
+  assert.deepEqual([limited.code, limited.status, limited.retryAfter], ["rate_limited", 429, 12]);
+  const later = await next();
+  assert.deepEqual([later.code, later.message, later.fix], ["a_code_added_later", "Something new.", undefined]);
+  const elsewhere = await next();
+  assert.deepEqual([elsewhere.code, elsewhere.status, elsewhere.message], ["unexpected_response", 404, "Form request failed (404)."]);
+  assert.match((await next()).message, /not a form receipt\. Check that the client's url/);
+  assert.equal(sent.length, 5);
+});
+
+test("a refused token request says what to check, and nothing is submitted", async () => {
+  const { cms, sent, tokenRequests } = setup({ tokens: [
+    () => Response.json({ error: "invalid_client" }, { status: 401 }),
+    () => new Response(null, { status: 429, headers: { "Retry-After": "40" } }),
+    () => new Response("<html>"),
+  ] });
+  const next = () => failure(cms.submitForm("contact", { fields }));
+  const refused = await next();
+  assert.deepEqual([refused.code, refused.status], ["unauthenticated", 401]);
+  assert.match(refused.message, /^Unable to obtain a forms token \(401\)\. Check application credentials\./);
+  const limited = await next();
+  assert.deepEqual([limited.code, limited.retryAfter], ["rate_limited", 40]);
+  assert.equal((await next()).code, "unexpected_response");
+  assert.deepEqual([sent.length, tokenRequests.length], [0, 3]);
+  // A token request that fails on Parallax's side is tried once more, like a submission.
+  const busy = setup({ tokens: [() => new Response(null, { status: 503 })] });
+  assert.deepEqual(await busy.cms.submitForm("contact", { fields }), receipt);
+  assert.deepEqual([busy.sent.length, busy.tokenRequests.length], [1, 2]);
+});
+
+test("mistakes in the call fail with the API's codes before anything is sent", async () => {
+  const { cms, sent, tokenRequests } = setup();
+  for (const key of ["", "Contact", "contact form", "../contact", "-contact", "x".repeat(65), undefined as never]) {
+    assert.deepEqual([(await failure(cms.submitForm(key, { fields }))).code], ["form_not_found"], String(key));
+  }
+  const form = new FormData();
+  form.set("name", "Ada");
+  for (const input of [undefined, {}, { fields: null }, { fields: "Ada" }, { fields: ["Ada"] }, { fields: form }, { fields: new Map([["name", "Ada"]]) }]) {
+    const error = await failure(cms.submitForm("contact", input as unknown as FormSubmissionInput));
+    assert.deepEqual([error.code, error.status, Object.keys(error.fields!)], ["validation_failed", 422, ["fields"]]);
+    assert.match(error.message, /plain object with the form's answers/);
+  }
+  for (const idempotencyKey of ["", "two words", "line\nbreak", "é", "x".repeat(256)]) {
+    const error = await failure(cms.submitForm("contact", { fields, idempotencyKey }));
+    assert.deepEqual([error.code, Object.keys(error.fields!)], ["validation_failed", ["Idempotency-Key"]]);
+  }
+  assert.deepEqual([sent.length, tokenRequests.length], [0, 0]);
+});

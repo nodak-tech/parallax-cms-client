@@ -40,13 +40,13 @@ test("every TypeScript example in the README type-checks against the client", t 
 });
 
 test("the README names only methods and error messages the client has", async () => {
-  const source = readFileSync(join(root, "src/index.ts"), "utf8");
+  const source = ["index", "forms"].map(name => readFileSync(join(root, `src/${name}.ts`), "utf8")).join("\n");
   const methods = [...readme.matchAll(/\bcms\.(\w+)[(<]/g)].map(match => match[1]);
   assert.ok(methods.length > 10);
   for (const method of methods) {
     assert.equal(typeof (ParallaxClient.prototype as unknown as Record<string, unknown>)[method], "function", `cms.${method}() is in the README but not in the client`);
   }
-  for (const message of ["ParallaxClient must run on your server.", "Check application credentials.", "Page size must be an integer from 1 to 100.", "is shared with this application.", "Content request failed ("]) {
+  for (const message of ["ParallaxClient must run on your server.", "Check application credentials.", "Page size must be an integer from 1 to 100.", "is shared with this application.", "Content request failed (", "Unable to obtain a forms token ("]) {
     assert.ok(readme.includes(message) && source.includes(message), `"${message}" must match between the README and the client`);
   }
 });

@@ -1,7 +1,10 @@
+import { checkFormSubmission, checkUrl, formNetworkError, formReceipt, formResponseError, formTokenError, ParallaxFormError, readRecord, type FormSubmissionInput, type FormSubmissionResult } from "./forms";
 import type { ImageSize } from "./images";
 export { imageCaption, markdownImage, markdownImageAlt, markdownImageTitle, rehypeImageCaptions } from "./captions";
 export { sizedMediaUrl, sizedSource, sizedUrl } from "./images";
 export type { ImageSize, SizedImage } from "./images";
+export { ParallaxFormError } from "./forms";
+export type { FormFieldValue, FormSubmissionInput, FormSubmissionResult } from "./forms";
 /**
  * The picture on an article or event. `url`, `width` and `height` are the
  * full-size image, which can be several megabytes. `sizes` lists its smaller
@@ -151,38 +154,51 @@ function requireSecureUrl(url: string) {
   throw new Error("The Parallax url must start with https:// so your credentials are never sent unencrypted. http:// works only for localhost, 127.0.0.1 and [::1].");
 }
 
+/** Reading content and submitting forms need separate tokens. Neither works in place of the other. */
+const tokenUses = {
+  content: { scope: "content:read", path: "/api/graphql" },
+  forms: { scope: "forms:submit", path: "/api/v1/forms" },
+};
+type TokenUse = keyof typeof tokenUses;
+/** A visitor is waiting for the answer, so a form request gives up instead of hanging. */
+const FORM_TIMEOUT_MS = 10_000;
+const FORM_RETRY_DELAY_MS = 500;
+
 /**
  * Server-side client. Never bundle application credentials into browser JavaScript.
  * `url` must be an https address, or http on localhost for development.
  */
 export class ParallaxClient {
-  private token?: { value: string; expiresAt: number };
-  private renewing?: Promise<string>;
+  private tokens: { [use in TokenUse]?: { value: string; expiresAt: number } } = {};
+  private renewing: { [use in TokenUse]?: Promise<string> } = {};
   constructor(private options: { url: string; clientId: string; clientSecret: string; fetch?: typeof fetch; now?: () => number }) {
     if (typeof window !== "undefined") throw new Error("ParallaxClient must run on your server.");
     requireSecureUrl(options.url);
     // A copy, so changing the caller's object later cannot swap in an unchecked address.
     this.options = { ...options, url: options.url.replace(/\/$/, "") };
   }
-  private async accessToken() {
+  private async accessToken(use: TokenUse = "content") {
     const now = this.options.now || Date.now;
-    if (this.token && this.token.expiresAt > now() + 60_000) return this.token.value;
-    if (this.renewing) return this.renewing;
-    this.renewing = (async () => {
+    const token = this.tokens[use];
+    if (token && token.expiresAt > now() + 60_000) return token.value;
+    const { scope, path } = tokenUses[use];
+    return this.renewing[use] ??= (async () => {
       const response = await (this.options.fetch || fetch)(`${this.options.url}/api/auth/oauth2/token`, {
         method: "POST", cache: "no-store", headers: {
           "Content-Type": "application/x-www-form-urlencoded",
           Authorization: `Basic ${Buffer.from(`${encodeURIComponent(this.options.clientId)}:${encodeURIComponent(this.options.clientSecret)}`).toString("base64")}`,
         },
-        body: new URLSearchParams({ grant_type: "client_credentials", scope: "content:read", resource: `${this.options.url}/api/graphql` }),
+        body: new URLSearchParams({ grant_type: "client_credentials", scope, resource: `${this.options.url}${path}` }),
+        ...(use === "forms" ? { signal: AbortSignal.timeout(FORM_TIMEOUT_MS) } : {}),
       });
-      if (!response.ok) throw new Error(`Unable to obtain an access token (${response.status}). Check application credentials.`);
-      const body = await response.json();
-      if (typeof body.access_token !== "string" || !(body.expires_in > 0)) throw new Error("Invalid token response.");
-      this.token = { value: body.access_token, expiresAt: now() + body.expires_in * 1000 };
-      return this.token.value;
-    })();
-    try { return await this.renewing; } finally { this.renewing = undefined; }
+      if (!response.ok) throw use === "forms" ? formTokenError(response) : new Error(`Unable to obtain an access token (${response.status}). Check application credentials.`);
+      const { access_token: value, expires_in: seconds } = await readRecord(response);
+      if (typeof value !== "string" || !(Number(seconds) > 0)) {
+        throw use === "forms" ? new ParallaxFormError("unexpected_response", "Invalid token response.", { status: response.status, fix: checkUrl }) : new Error("Invalid token response.");
+      }
+      this.tokens[use] = { value, expiresAt: now() + Number(seconds) * 1000 };
+      return value;
+    })().finally(() => { this.renewing[use] = undefined; });
   }
   /** Fresh reads use the collection's saved order; consumer caches remain caller-owned. */
   async collectionArticles(options: { collectionId: string; tag?: string; page?: number; pageSize?: number }): Promise<CollectionArticlePage> {
@@ -316,6 +332,39 @@ export class ParallaxClient {
     );
     return { ...folderImages, page, totalPages: Math.ceil(folderImages.total / folderImages.limit) };
   }
+  /**
+   * Sends one filled-in form to Parallax, from your website's server. `formKey`
+   * is the form's key in Parallax, such as `"contact"`. Resolves once the
+   * submission is stored, and throws a `ParallaxFormError` when it is not.
+   *
+   * After a network error, a 5xx answer or an expired token it tries once more
+   * with the same idempotency key, so a submission is never stored twice.
+   */
+  async submitForm(formKey: string, input: FormSubmissionInput): Promise<FormSubmissionResult> {
+    checkFormSubmission(formKey, input);
+    const { fields, pageUrl, test, idempotencyKey = crypto.randomUUID() } = input;
+    // Written once: Parallax recognizes a repeated request by its key and its exact body.
+    const body = JSON.stringify({ fields, pageUrl, test });
+    for (let attempt = 0; ; attempt++) {
+      let expired = false;
+      try {
+        const token = await this.accessToken("forms");
+        const response = await (this.options.fetch || fetch)(`${this.options.url}/api/v1/forms/${formKey}/submissions`, {
+          method: "POST", cache: "no-store", body, signal: AbortSignal.timeout(FORM_TIMEOUT_MS),
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, "Idempotency-Key": idempotencyKey },
+        });
+        if (response.ok) return await formReceipt(response);
+        expired = response.status === 401;
+        // Another submission may already have renewed it.
+        if (expired && this.tokens.forms?.value === token) this.tokens.forms = undefined;
+        throw await formResponseError(response);
+      } catch (cause) {
+        const error = cause instanceof ParallaxFormError ? cause : formNetworkError(cause);
+        if (attempt > 0 || !(expired || error.status === 0 || error.status >= 500)) throw error;
+        if (!expired) await new Promise(resolve => setTimeout(resolve, FORM_RETRY_DELAY_MS));
+      }
+    }
+  }
   async query<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await this.accessToken();
@@ -323,7 +372,7 @@ export class ParallaxClient {
         method: "POST", cache: "no-store", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ query, variables }),
       });
       const body = await response.json();
-      if (attempt === 0 && (response.status === 401 || body.errors?.some((e: { extensions?: {code?: string} }) => e.extensions?.code === "UNAUTHENTICATED"))) { this.token = undefined; continue; }
+      if (attempt === 0 && (response.status === 401 || body.errors?.some((e: { extensions?: {code?: string} }) => e.extensions?.code === "UNAUTHENTICATED"))) { this.tokens.content = undefined; continue; }
       if (body.errors?.length) throw new Error(body.errors.map((e: {message: string}) => e.message).join("; "));
       if (!response.ok) throw new Error(`Content request failed (${response.status}).`);
       return body.data as T;
