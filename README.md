@@ -334,8 +334,18 @@ const cms = new ParallaxClient({
   clientSecret: process.env.CMS_CLIENT_SECRET!,
 });
 
+// Anyone can post to your form, so limit each visitor, for example to 5 posts a minute.
+// Use your host's or framework's rate limiter here.
+async function allowVisitor(request: Request): Promise<boolean> {
+  if (process.env.NODE_ENV !== "production") return true;
+  throw new Error("Add a limit per visitor before you publish this form.");
+}
+
 // app/contact/submit/route.ts
 export async function POST(request: Request) {
+  if (!(await allowVisitor(request))) {
+    return Response.json({ message: "Please wait a minute and try again." }, { status: 429 });
+  }
   const form = await request.formData();
   const text = (name: string) => String(form.get(name) ?? "");
   try {
@@ -347,7 +357,7 @@ export async function POST(request: Request) {
     if (!(error instanceof ParallaxFormError)) throw error;
     // error.fields is { email: "Enter one valid email address." }: show each one beside its field.
     if (error.code === "validation_failed") return Response.json({ fields: error.fields }, { status: 422 });
-    console.error(error); // The code and the fix. It never contains what the visitor wrote.
+    console.error("Contact form:", error.code, error.status, error.fix); // Never log the answers.
     return Response.json({ message: "We could not send your message. Please try again in a few minutes." }, { status: 503 });
   }
   return Response.json({ message: "Thanks, we got your message." });
@@ -361,14 +371,16 @@ Things to know:
 - **Show the same thank-you for every `status`.** `accepted` is a normal submission, `flagged` looks like spam and `test` is a test. All three are stored. Telling a spammer that they were flagged helps them.
 - **Name each field you send.** Do not pass on everything in the request, because frameworks add hidden fields of their own. A field name starts with a letter and has letters, numbers, `-` and `_`.
 - **A value is text or a list of texts.** Use a list for checkboxes: `form.getAll("topics").map(String)`. Send numbers and true or false as text. Files cannot be sent.
-- **Your form's address is public**, so anyone can post to it. Limit how often one visitor can submit, with your host's or framework's rate limiting. Otherwise a flood can use up the limits below for everyone.
+- **Limit each visitor.** Your form's address is public. Without a limit of your own, one visitor can use up the limits below in about half an hour, and then nobody can submit until midnight UTC. The example refuses to run in production until you add one. Also refuse a post whose `Origin` header names another site.
 - **Try it with `test: true`.** Parallax checks and stores the submission as a test, and deletes it after 24 hours.
 - **`submitForm()` retries for you, once**, after a network error, a 5xx answer or an expired token. It sends the same idempotency key, so the submission is stored once. Each request gives up after 10 seconds.
 - **To catch double clicks too**, disable the button while sending, or pass your own `idempotencyKey`. Put a new `crypto.randomUUID()` in a hidden input each time you render the form, and pass it on. Do this only on a page that is rendered for each visitor. On a cached page every visitor would send the same key, and only the first would get through.
+- **With your own key, handle `idempotency_conflict`.** It means the visitor went back, changed the text and sent it again with the same key. Show the form again with their text and a new key, and tell them the first version may already have been sent.
+- **To try again after a failure**, pass the `idempotencyKey` from the error. The first try may have been stored even though the answer got lost.
 
 ### Form errors
 
-`submitForm()` throws a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields` and `retryAfter` (seconds). Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
+`submitForm()` throws a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields`, `retryAfter` (seconds) and `idempotencyKey`. Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
 
 | `code` | `status` | What to do |
 | --- | --- | --- |
@@ -400,7 +412,7 @@ Things to know:
 
 ### Without this client
 
-Any language can submit with two requests. Ask for a forms token, then send the answers. Keep the token and use it for 15 minutes, because Parallax answers only 20 token requests a minute from one server.
+Any language can submit with two requests. Ask for a forms token, then send the answers. Keep the token and use it for 15 minutes, because Parallax answers only 20 token requests a minute from one server. Use `https://` only, do not follow redirects, set a timeout, and never log what the visitor wrote.
 
 ```sh
 TOKEN=$(curl -s -u "$CMS_CLIENT_ID:$CMS_CLIENT_SECRET" "$CMS_URL/api/auth/oauth2/token" \
@@ -489,7 +501,7 @@ If you are an assistant adding Parallax to a website, follow these rules:
 8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
 10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-11. **Submit forms from the server**, never from browser code. Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
+11. **Submit forms from the server**, never from browser code. Add a limit per visitor before you call the form finished, and tell the user if you cannot. Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
 12. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.

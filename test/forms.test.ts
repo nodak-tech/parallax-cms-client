@@ -95,8 +95,9 @@ test("it gives up after the second failure", async () => {
   const offline = setup({ answers: [lost, lost] });
   const error = await failure(offline.cms.submitForm("contact", { fields }));
   assert.deepEqual([error.code, error.status, offline.sent.length], ["network_error", 0, 2]);
-  assert.match(error.message, /could not be reached\. .*same idempotencyKey/);
-  assert.equal((error.cause as Error).message, "fetch failed");
+  assert.match(error.message, /could not be reached\. .*this error's idempotencyKey/);
+  assert.equal(error.cause, "TypeError");
+  assert.equal(error.idempotencyKey, offline.sent[1].headers.get("idempotency-key"), "the caller can retry the same submission");
 
   const expired = refuse(401, { code: "unauthenticated", message: "A valid forms token is required." });
   const revoked = setup({ answers: [expired, expired] });
@@ -127,8 +128,29 @@ test("a refusal carries the code, fix, fields and wait, and is not retried", asy
   assert.equal(sent.length, 5);
 });
 
+test("an error never carries the raw answer, a token or the original error", async t => {
+  const { inspect } = await import("node:util");
+  // A broken peer that sends back what it got, which Node's own error keeps in `cause.data`.
+  const echo = createServer().on("connection", socket => { socket.on("data", data => socket.end(`BROKEN ${data}`)); }).listen(0, "127.0.0.1");
+  await new Promise(resolve => echo.once("listening", resolve));
+  t.after(() => echo.close());
+  const url = `http://127.0.0.1:${(echo.address() as AddressInfo).port}`;
+  const secret = Buffer.from("id:top-secret").toString("base64");
+  const broken = await failure(new ParallaxClient({ url, clientId: "id", clientSecret: "top-secret" }).submitForm("contact", { fields }));
+  assert.equal(broken.code, "network_error");
+  assert.match(String(broken.cause), /^TypeError, HTTPParserError/);
+  assert.doesNotMatch(inspect(broken, { depth: 9, showHidden: true }), new RegExp(`${secret}|Basic|top-secret`));
+
+  const { cms } = setup({ answers: [refuse(400, { code: "Bad Request", message: "Invalid body: Ada" }), refuse(422, { code: "validation_failed", message: "x".repeat(5_000), fields: { a: "text", b: { c: 1 } } })] });
+  const elsewhere = await failure(cms.submitForm("contact", { fields }));
+  assert.deepEqual([elsewhere.code, elsewhere.message], ["unexpected_response", "Form request failed (400)."]);
+  const odd = await failure(cms.submitForm("contact", { fields }));
+  assert.deepEqual([odd.message.length, odd.fields], [500, { a: "text" }]);
+});
+
 test("a refused token request says what to check, and nothing is submitted", async () => {
-  const { cms, sent, tokenRequests } = setup({ tokens: [
+  let now = 0;
+  const { cms, sent, tokenRequests } = setup({ now: () => now, tokens: [
     () => Response.json({ error: "invalid_client" }, { status: 401 }),
     () => new Response(null, { status: 429, headers: { "Retry-After": "40" } }),
     () => new Response("<html>"),
@@ -137,10 +159,27 @@ test("a refused token request says what to check, and nothing is submitted", asy
   const refused = await next();
   assert.deepEqual([refused.code, refused.status], ["unauthenticated", 401]);
   assert.match(refused.message, /^Unable to obtain a forms token \(401\)\. Check application credentials\./);
+  // Remembered for a minute, so visitors' posts do not use up the token requests that reading content needs.
+  now = 59_000;
+  assert.equal((await next()).message, refused.message);
+  assert.equal(tokenRequests.length, 1);
+  now = 61_000;
   const limited = await next();
   assert.deepEqual([limited.code, limited.retryAfter], ["rate_limited", 40]);
+  now += 30_000;
+  assert.deepEqual([(await next()).retryAfter, tokenRequests.length], [10, 2]);
+  now += 10_000;
   assert.equal((await next()).code, "unexpected_response");
   assert.deepEqual([sent.length, tokenRequests.length], [0, 3]);
+  // Reading content goes on while forms are refused.
+  const readable = setup({ tokens: [() => new Response(null, { status: 400 })] });
+  assert.equal((await failure(readable.cms.submitForm("contact", { fields }))).status, 400);
+  assert.match((await readable.cms.query<{ token: string }>("{ok}")).token, /content:read/);
+  // Submissions that share a failed token request each get their own error.
+  const shared = setup({ tokens: [() => new Response(null, { status: 401 })] });
+  const errors = await Promise.all(["a", "b"].map(idempotencyKey => failure(shared.cms.submitForm("contact", { fields, idempotencyKey }))));
+  assert.deepEqual([errors.map(error => error.idempotencyKey), shared.tokenRequests.length], [["a", "b"], 1]);
+  assert.match(errors[0].fix!, /Check application credentials/);
   // A token request that fails on Parallax's side is tried once more, like a submission.
   const busy = setup({ tokens: [() => new Response(null, { status: 503 })] });
   assert.deepEqual(await busy.cms.submitForm("contact", { fields }), receipt);
@@ -180,6 +219,11 @@ test("mistakes in the call fail with the API's codes before anything is sent", a
     const error = await failure(cms.submitForm("contact", input as unknown as FormSubmissionInput));
     assert.deepEqual([error.code, error.status, Object.keys(error.fields!)], ["validation_failed", 422, ["fields"]]);
     assert.match(error.message, /plain object with the form's answers/);
+  }
+  // Each of these would be dropped or emptied on the way, and the visitor thanked.
+  for (const [value, kind] of [[undefined, "undefined"], [null, "null"], [7, "number"], [new File(["x"], "cv.pdf"), "object"], [["a", 1], "a list with something else in it"]]) {
+    const error = await failure(cms.submitForm("contact", { fields: { name: "Ada", message: value } as never }));
+    assert.deepEqual([error.code, error.fields], ["validation_failed", { message: `Pass text or a list of texts. This is ${kind}.` }]);
   }
   for (const idempotencyKey of ["", "two words", "line\nbreak", "é", "x".repeat(256)]) {
     const error = await failure(cms.submitForm("contact", { fields, idempotencyKey }));

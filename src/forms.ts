@@ -25,7 +25,7 @@ export type FormSubmissionResult = {
   /** When Parallax received it, as a UTC ISO 8601 date-time. */
   receivedAt: string;
 };
-type FormErrorDetails = { status: number; fix?: string; fields?: Record<string, string>; retryAfter?: number; cause?: unknown };
+type FormErrorDetails = { status: number; fix?: string; fields?: Record<string, string>; retryAfter?: number; cause?: string };
 
 /**
  * Why `submitForm()` failed. Decide what to do by `code`, which never changes
@@ -38,10 +38,12 @@ export class ParallaxFormError extends Error {
   readonly status: number;
   /** How to fix it. Also at the end of `message`. */
   readonly fix?: string;
-  /** What is wrong with each field, by field name. Never contains what the visitor wrote. */
+  /** What is wrong with each field, by the name you sent. Show both as plain text. */
   readonly fields?: Record<string, string>;
   /** Seconds to wait before trying again. */
   readonly retryAfter?: number;
+  /** The key this submission was sent with. Pass it again to retry the same submission without storing it twice. */
+  readonly idempotencyKey?: string;
   constructor(code: string, message: string, { status, fix, fields, retryAfter, cause }: FormErrorDetails) {
     super(fix ? `${message} ${fix}` : message, cause === undefined ? undefined : { cause });
     this.name = "ParallaxFormError";
@@ -53,8 +55,13 @@ export class ParallaxFormError extends Error {
   }
 }
 
+/** A copy for one submission. Submissions made at the same time can share one failed token request, but never a key. */
+export function forSubmission({ code, message, status, fix, fields, retryAfter, cause }: ParallaxFormError, idempotencyKey: string) {
+  return Object.assign(new ParallaxFormError(code, message, { status, fields, retryAfter, cause: cause as string | undefined }), { fix, idempotencyKey });
+}
 const invalid = (field: string, problem: string) =>
   new ParallaxFormError("validation_failed", "1 value is not valid.", { status: 422, fix: `${field}: ${problem}`, fields: { [field]: problem } });
+const isAnswer = (value: unknown) => typeof value === "string" || (Array.isArray(value) && Array.from(value).every(item => typeof item === "string"));
 
 /** Mistakes in the call itself, found before anything is sent. Parallax checks everything else. */
 export function checkFormSubmission(formKey: string, input: FormSubmissionInput) {
@@ -66,6 +73,9 @@ export function checkFormSubmission(formKey: string, input: FormSubmissionInput)
   if (typeof fields !== "object" || fields === null || Symbol.iterator in fields) {
     throw invalid("fields", 'Pass a plain object with the form\'s answers, such as { name: "Ada" }. From FormData, read each field with formData.get("name").');
   }
+  // JSON leaves out undefined and turns a File into {}, so a misspelled field would be lost while the visitor is thanked.
+  const wrong = Object.entries(fields).find(([, value]) => !isAnswer(value));
+  if (wrong) throw invalid(wrong[0], `Pass text or a list of texts. This is ${Array.isArray(wrong[1]) ? "a list with something else in it" : wrong[1] === null ? "null" : typeof wrong[1]}.`);
   const key: unknown = input.idempotencyKey;
   if (key !== undefined && (typeof key !== "string" || !/^[\x21-\x7e]{1,255}$/.test(key))) {
     throw invalid("Idempotency-Key", "Pass 1 to 255 visible ASCII characters without spaces as idempotencyKey, such as crypto.randomUUID(), or leave it out.");
@@ -80,13 +90,13 @@ export async function readRecord(response: Response) {
 }
 export const checkUrl = "Check that the client's url is the address of your Parallax CMS.";
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
-function waitSeconds(response: Response, sent?: unknown) {
+export function waitSeconds(response: Response, sent?: unknown) {
   const seconds = Number(sent ?? response.headers.get("retry-after") ?? undefined);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
 }
 
 /** Redirects are not followed. In some runtimes one arrives without its status, as 0. */
-function redirectError({ status, type }: Response) {
+export function redirectError({ status, type }: Response) {
   if (type !== "opaqueredirect" && (status < 300 || status > 399)) return;
   return new ParallaxFormError("unexpected_response", "The client's url answered with a redirect, so the form was not sent on.", { status: status || 302, fix: "Set the client's url to the final address of your Parallax CMS, starting with https://." });
 }
@@ -96,14 +106,14 @@ export async function formResponseError(response: Response) {
   const redirect = redirectError(response);
   if (redirect) return redirect;
   const error = record((await readRecord(response)).error);
-  const code = text(error.code), message = text(error.message);
-  if (!code || !message) {
+  const code = text(error.code), message = text(error.message)?.slice(0, 500);
+  if (!code || !/^[a-z][a-z0-9_]{0,63}$/.test(code) || !message) {
     return new ParallaxFormError(response.status === 429 ? "rate_limited" : response.status >= 500 ? "temporarily_unavailable" : "unexpected_response",
       `Form request failed (${response.status}).`, { status: response.status, retryAfter: waitSeconds(response) });
   }
   return new ParallaxFormError(code, message, {
-    status: response.status, fix: text(error.fix), retryAfter: waitSeconds(response, error.retryAfter),
-    fields: error.fields === undefined ? undefined : record(error.fields) as Record<string, string>,
+    status: response.status, fix: text(error.fix)?.slice(0, 2_000), retryAfter: waitSeconds(response, error.retryAfter),
+    fields: error.fields === undefined ? undefined : Object.fromEntries(Object.entries(record(error.fields)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
   });
 }
 
@@ -117,16 +127,23 @@ export async function formReceipt(response: Response) {
 }
 
 /** A refused request for a forms token. The answer is OAuth's, not the forms API's. */
-export function formTokenError(response: Response) {
-  const redirect = redirectError(response);
-  if (redirect) return redirect;
-  const { status } = response, message = `Unable to obtain a forms token (${status}).`;
-  if (status === 429) return new ParallaxFormError("rate_limited", message, { status, retryAfter: waitSeconds(response), fix: "Create one ParallaxClient and reuse it, so its token is shared." });
-  if (status >= 500) return new ParallaxFormError("temporarily_unavailable", message, { status, retryAfter: waitSeconds(response) });
+export function formTokenError(status: number, retryAfter?: number) {
+  const message = `Unable to obtain a forms token (${status}).`;
+  if (status === 429) return new ParallaxFormError("rate_limited", message, { status, retryAfter, fix: "Create one ParallaxClient and reuse it, so its token is shared." });
+  if (status >= 500) return new ParallaxFormError("temporarily_unavailable", message, { status, retryAfter });
   return new ParallaxFormError("unauthenticated", message, { status, fix: "Check application credentials. If reading content works, your Parallax CMS does not have website forms yet: update it." });
 }
 
-/** No usable answer: the connection failed, or nothing came back in time. */
-export function formNetworkError(cause: unknown) {
-  return new ParallaxFormError("network_error", "Parallax could not be reached.", { status: 0, cause, fix: "The submission may or may not be stored. Try again with the same idempotencyKey, so it is stored once." });
+/**
+ * No usable answer: the connection failed, or nothing came back in time. Only
+ * the kind of failure is kept, such as "TypeError, ECONNREFUSED". The original
+ * error can hold the raw answer, and with it what the visitor wrote or a token.
+ */
+export function formNetworkError(error: unknown) {
+  const kinds: string[] = [];
+  for (let at: unknown = error, depth = 0; typeof at === "object" && at !== null && depth < 4; at = (at as { cause?: unknown }).cause, depth++) {
+    const { name, code } = at as { name?: unknown; code?: unknown };
+    for (const kind of [name, code]) if (typeof kind === "string" && /^\w{1,64}$/.test(kind) && kind !== "Error" && !kinds.includes(kind)) kinds.push(kind);
+  }
+  return new ParallaxFormError("network_error", "Parallax could not be reached.", { status: 0, cause: kinds.join(", ") || undefined, fix: "The submission may or may not be stored. To try again, pass this error's idempotencyKey, so it is stored once." });
 }

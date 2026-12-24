@@ -1,4 +1,4 @@
-import { checkFormSubmission, checkUrl, formNetworkError, formReceipt, formResponseError, formTokenError, ParallaxFormError, readRecord, type FormSubmissionInput, type FormSubmissionResult } from "./forms";
+import { checkFormSubmission, checkUrl, formNetworkError, forSubmission, formReceipt, formResponseError, formTokenError, ParallaxFormError, readRecord, redirectError, waitSeconds, type FormSubmissionInput, type FormSubmissionResult } from "./forms";
 import type { ImageSize } from "./images";
 export { imageCaption, markdownImage, markdownImageAlt, markdownImageTitle, rehypeImageCaptions } from "./captions";
 export { sizedMediaUrl, sizedSource, sizedUrl } from "./images";
@@ -160,7 +160,7 @@ const tokenUses = {
   forms: { scope: "forms:submit", path: "/api/v1/forms" },
 };
 type TokenUse = keyof typeof tokenUses;
-const FORM_TIMEOUT_MS = 10_000, FORM_RETRY_DELAY_MS = 500;
+const FORM_TIMEOUT_MS = 10_000, FORM_RETRY_DELAY_MS = 500, FORM_REFUSAL_SECONDS = 60;
 /**
  * A visitor is waiting for the answer, so a form request gives up instead of
  * hanging. It never follows a redirect: that would send what the visitor wrote
@@ -175,6 +175,7 @@ const formRequest = () => ({ signal: AbortSignal.timeout(FORM_TIMEOUT_MS), redir
 export class ParallaxClient {
   private tokens: { [use in TokenUse]?: { value: string; expiresAt: number } } = {};
   private renewing: { [use in TokenUse]?: Promise<string> } = {};
+  private formsRefused?: { status: number; until: number };
   constructor(private options: { url: string; clientId: string; clientSecret: string; fetch?: typeof fetch; now?: () => number }) {
     if (typeof window !== "undefined") throw new Error("ParallaxClient must run on your server.");
     requireSecureUrl(options.url);
@@ -185,6 +186,10 @@ export class ParallaxClient {
     const now = this.options.now || Date.now;
     const token = this.tokens[use];
     if (token && token.expiresAt > now() + 60_000) return token.value;
+    // Parallax limits token requests, and both kinds count. Asking again for every
+    // visitor's post while forms are refused would stop content from being read.
+    const refused = use === "forms" ? this.formsRefused : undefined;
+    if (refused && refused.until > now()) throw formTokenError(refused.status, refused.status === 429 ? Math.ceil((refused.until - now()) / 1000) : undefined);
     const { scope, path } = tokenUses[use];
     return this.renewing[use] ??= (async () => {
       const response = await (this.options.fetch || fetch)(`${this.options.url}/api/auth/oauth2/token`, {
@@ -195,7 +200,14 @@ export class ParallaxClient {
         body: new URLSearchParams({ grant_type: "client_credentials", scope, resource: `${this.options.url}${path}` }),
         ...(use === "forms" ? formRequest() : {}),
       });
-      if (!response.ok) throw use === "forms" ? formTokenError(response) : new Error(`Unable to obtain an access token (${response.status}). Check application credentials.`);
+      if (use === "forms" && !response.ok) {
+        const redirect = redirectError(response);
+        if (redirect) throw redirect;
+        const { status } = response, wait = waitSeconds(response);
+        if (status < 500) this.formsRefused = { status, until: now() + Math.min(status === 429 && wait ? wait : FORM_REFUSAL_SECONDS, FORM_REFUSAL_SECONDS) * 1000 };
+        throw formTokenError(status, wait);
+      }
+      if (!response.ok) throw new Error(`Unable to obtain an access token (${response.status}). Check application credentials.`);
       const { access_token: value, expires_in: seconds } = await readRecord(response);
       if (typeof value !== "string" || !(Number(seconds) > 0)) {
         throw use === "forms" ? new ParallaxFormError("unexpected_response", "Invalid token response.", { status: response.status, fix: checkUrl }) : new Error("Invalid token response.");
@@ -342,7 +354,7 @@ export class ParallaxClient {
    * submission is stored, and throws a `ParallaxFormError` when it is not.
    *
    * After a network error, a 5xx answer or an expired token it tries once more
-   * with the same idempotency key, so a submission is never stored twice.
+   * with the same idempotency key, so one call never stores a submission twice.
    */
   async submitForm(formKey: string, input: FormSubmissionInput): Promise<FormSubmissionResult> {
     checkFormSubmission(formKey, input);
@@ -364,7 +376,7 @@ export class ParallaxClient {
         throw await formResponseError(response);
       } catch (cause) {
         const error = cause instanceof ParallaxFormError ? cause : formNetworkError(cause);
-        if (attempt > 0 || !(expired || error.status === 0 || error.status >= 500)) throw error;
+        if (attempt > 0 || !(expired || error.status === 0 || error.status >= 500)) throw forSubmission(error, idempotencyKey);
         if (!expired) await new Promise(resolve => setTimeout(resolve, FORM_RETRY_DELAY_MS));
       }
     }
