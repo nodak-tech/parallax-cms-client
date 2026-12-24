@@ -2,6 +2,16 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.7.0 (2026-12-24)
+
+- `submitForm(formKey, { fields })` sends a filled-in form, such as a contact form, from your website's server to Parallax. It returns a typed receipt once the submission is stored.
+- After a network error, a 5xx answer or an expired token it tries once more with the same idempotency key, so one call never stores a submission twice. Each request gives up after 10 seconds, and never follows a redirect, so what a visitor wrote goes only to your CMS.
+- `ParallaxFormError` says why a submission was refused: a stable `code`, the `fix`, the problem with each field in `fields`, `retryAfter`, and the `idempotencyKey` to use when you try again. It never holds the raw answer or a token.
+- Forms use their own short-lived token. The token for reading content cannot submit, and the forms token cannot read.
+- New types: `FormFieldValue`, `FormSubmissionInput` and `FormSubmissionResult`.
+- The README has a "Forms" section with a copy-paste example, every error code, the limits, and the same request without the client.
+- Needs a Parallax CMS that has website forms. If you run your own, update it before you use `submitForm()`; everything else works as before.
+
 ## 0.6.0 (2026-12-23)
 
 - `folderImages()` can filter a shared folder: `tags` (up to 10, every tag by default or `match: "any"`), `year`, `location` and `timeZone`. Paging and `total` follow the filter.

@@ -28,7 +28,7 @@ test("the published client is compiled ESM with types for ., ./captions and ./im
   assert.equal(manifest.repository.url, "git+https://github.com/nodak-tech/parallax-cms-client.git");
   assert.equal(manifest.dependencies, undefined, "the client must stay free of runtime dependencies");
   assert.deepEqual(readdirSync(outDir).sort(), [
-    "CHANGELOG.md", "LICENSE", "README.md", "captions.d.ts", "captions.js", "images.d.ts", "images.js", "index.d.ts", "index.js", "package.json",
+    "CHANGELOG.md", "LICENSE", "README.md", "captions.d.ts", "captions.js", "forms.d.ts", "forms.js", "images.d.ts", "images.js", "index.d.ts", "index.js", "package.json",
   ]);
   for (const file of readdirSync(outDir)) {
     const text = readFileSync(join(outDir, file), "utf8");
@@ -47,6 +47,7 @@ test("the published client is compiled ESM with types for ., ./captions and ./im
   const client = await import(entry("."));
   assert.equal(typeof client.ParallaxClient, "function");
   assert.equal(typeof client.rehypeImageCaptions, "function");
+  assert.equal(new client.ParallaxFormError("rate_limited", "Wait.", { status: 429 }).code, "rate_limited");
   const captions = await import(entry("./captions"));
   assert.equal(captions.markdownImage({ url: "/media/1", alt: "A", caption: "B" }), '![A](/media/1 "B")');
   const images = await import(entry("./images"));
@@ -57,7 +58,7 @@ test("the published client is compiled ESM with types for ., ./captions and ./im
   // A strict NodeNext consumer type-checks against the published declarations.
   writeFileSync(join(site, "package.json"), JSON.stringify({ name: "site", private: true, type: "module" }));
   writeFileSync(join(site, "check.ts"), [
-    `import { ParallaxClient, type Article, type CmsEventDetail, type Collection } from "${PUBLISHED_NAME}";`,
+    `import { ParallaxClient, ParallaxFormError, type Article, type CmsEventDetail, type Collection, type FormSubmissionResult } from "${PUBLISHED_NAME}";`,
     `import { rehypeImageCaptions } from "${PUBLISHED_NAME}/captions";`,
     `import { sizedSource, sizedUrl, type ImageSize } from "${PUBLISHED_NAME}/images";`,
     `const cms = new ParallaxClient({ url: "https://cms.example", clientId: "id", clientSecret: "secret" });`,
@@ -71,6 +72,8 @@ test("the published client is compiled ESM with types for ., ./captions and ./im
     `const copies: ImageSize[] = article?.coverImage?.sizes ?? [];`,
     `export const cover = article?.coverImage ? sizedSource(article.coverImage, "100vw") : null;`,
     `const [photo] = await cms.images(["id"]);`,
+    `const receipt: FormSubmissionResult = await cms.submitForm("contact", { fields: { name: "Ada", topics: ["Tickets"] } });`,
+    `export const problem = (error: unknown): string | undefined => error instanceof ParallaxFormError ? error.fields?.name ?? error.code : receipt.id;`,
     `export const thumbnail = photo ? sizedUrl(photo, 240) : copies[0]?.url;`,
   ].join("\n"));
   writeFileSync(join(site, "tsconfig.json"), JSON.stringify({
