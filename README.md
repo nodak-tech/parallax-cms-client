@@ -386,7 +386,7 @@ Things to know:
 
 ### With a Next.js server action
 
-The same form with React and no route. It works before the page's JavaScript has loaded, and Next.js itself refuses a post from another website. `@/lib/parallax` is your own file that exports the client from [Quick start](#quick-start), as `export const cms = new ParallaxClient({ ... })`.
+The same form with React and no route. It works before the page's JavaScript has loaded, and Next.js itself refuses a post from another website. Keep Next.js up to date: versions before 16.5.2 and 15.5.31 have known security holes in server actions. `@/lib/parallax` is your own file that exports the client from [Quick start](#quick-start), as `export const cms = new ParallaxClient({ ... })`.
 
 ```ts
 // app/contact/actions.ts
@@ -404,11 +404,13 @@ export async function sendContact(_previous: ContactState, form: FormData): Prom
   const answers = { name: text("name"), email: text("email"), message: text("message") };
   const empty = Object.entries(answers).filter(([, value]) => !value.trim());
   if (empty.length) return { answers, errors: Object.fromEntries(empty.map(([name]) => [name, "Please fill this in."])) };
+  // To limit each visitor. This header is for Vercel only. On other hosts a visitor could make it up: see "Stop spam".
+  const visitorIp = (await headers()).get("x-real-ip");
+  if (!visitorIp) console.warn("Contact form: no visitor address, so visitors are not limited.");
   try {
     await cms.submitForm("contact", {
       fields: answers,
-      // "Stop spam" says which header is right on your host. This one is for Vercel only.
-      spam: { honeypot: text("website"), visitorIp: (await headers()).get("x-real-ip") },
+      spam: { honeypot: text("website"), visitorIp },
     });
     return { sent: true };
   } catch (error) {
