@@ -50,3 +50,18 @@ test("the README names only methods and error messages the client has", async ()
     assert.ok(readme.includes(message) && source.includes(message), `"${message}" must match between the README and the client`);
   }
 });
+
+test("the README's signed time tells how long a visitor took, and counts anything else as too fast", async t => {
+  const { transpileModule, ModuleKind } = (await import("typescript")).default;
+  const code = [...readme.matchAll(/^```ts\n([\s\S]*?)^```/gm)].map(match => match[1]).find(block => block.includes("elapsedSince"))!;
+  const { outputText } = transpileModule(code, { compilerOptions: { module: ModuleKind.ESNext } });
+  process.env.CMS_CLIENT_SECRET = "for-this-test";
+  t.after(() => { delete process.env.CMS_CLIENT_SECRET; });
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 });
+  const { shownNow, elapsedSince } = await import(`data:text/javascript,${encodeURIComponent(outputText)}`);
+  const shown = shownNow();
+  t.mock.timers.tick(8_400);
+  assert.equal(elapsedSince(shown), 8_400);
+  const [time, signature] = shown.split(".");
+  for (const changed of ["", ".", time, `${time}.`, `${Number(time) - 60_000}.${signature}`, `.${signature}`, `${time}.${"0".repeat(64)}`]) assert.equal(elapsedSince(changed), 0, changed);
+});

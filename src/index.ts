@@ -4,7 +4,7 @@ export { imageCaption, markdownImage, markdownImageAlt, markdownImageTitle, rehy
 export { sizedMediaUrl, sizedSource, sizedUrl } from "./images";
 export type { ImageSize, SizedImage } from "./images";
 export { ParallaxFormError } from "./forms";
-export type { FormFieldValue, FormSubmissionInput, FormSubmissionResult } from "./forms";
+export type { FormFieldValue, FormSpamSignals, FormSubmissionInput, FormSubmissionResult } from "./forms";
 /**
  * The picture on an article or event. `url`, `width` and `height` are the
  * full-size image, which can be several megabytes. `sizes` lists its smaller
@@ -358,9 +358,9 @@ export class ParallaxClient {
    */
   async submitForm(formKey: string, input: FormSubmissionInput): Promise<FormSubmissionResult> {
     checkFormSubmission(formKey, input);
-    const { fields, pageUrl, test, idempotencyKey = crypto.randomUUID() } = input;
-    // Written once: Parallax recognizes a repeated request by its key and its exact body.
-    const body = JSON.stringify({ fields, pageUrl, test });
+    const { fields, pageUrl, test, spam, idempotencyKey = crypto.randomUUID() } = input;
+    // Written once: Parallax recognizes a repeated request by its key and what it says.
+    const body = JSON.stringify({ fields, pageUrl, test, spam });
     for (let attempt = 0; ; attempt++) {
       let expired = false;
       try {

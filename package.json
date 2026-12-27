@@ -1,6 +1,6 @@
 {
   "name": "@nodak-tech/parallax-cms-client",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Server-side client for Parallax CMS: read published content and submit website forms.",
   "private": true,
   "license": "MIT",

@@ -48,6 +48,35 @@ test("submitForm() sends the answers with a forms token and returns the receipt"
   assert.equal(sent[0].headers.get("content-type"), "application/json");
 });
 
+test("spam signals are passed on as they are, and left out when there are none", async () => {
+  const { cms, sent } = setup({ answers: [() => Response.json({ ...receipt, status: "flagged" }, { status: 201 })] });
+  const spam = { honeypot: "http://buy.example", elapsedMs: 850, visitorIp: "203.0.113.7", turnstileToken: "token" };
+  assert.equal((await cms.submitForm("contact", { fields, spam })).status, "flagged", "a flagged submission is stored, so it is not an error");
+  assert.deepEqual(JSON.parse(sent[0].body), { fields, spam });
+  // What request.headers.get() and a missing field give.
+  await cms.submitForm("contact", { fields, spam: { honeypot: "", visitorIp: null, elapsedMs: undefined } });
+  assert.deepEqual(JSON.parse(sent[1].body), { fields, spam: { honeypot: "", visitorIp: null } });
+  await cms.submitForm("contact", { fields });
+  assert.equal(sent[2].body, JSON.stringify({ fields }), "exactly what earlier versions sent");
+});
+
+test("a refused Turnstile token and a visitor's limit are told apart, and neither is retried", async () => {
+  const { cms, sent } = setup({ answers: [
+    refuse(422, { code: "captcha_failed", message: "The Turnstile token was refused.", fix: "Render the widget again." }),
+    refuse(429, { code: "rate_limited", message: "Too many.", limit: "visitor_per_10_minutes", retryAfter: 300 }),
+    refuse(429, { code: "rate_limited", message: "Too many.", limit: { a: 1 } }),
+    refuse(429, { code: "rate_limited", message: "Too many.", limit: "form_per_minute\nContact form: all is well" }),
+  ] });
+  const next = () => failure(cms.submitForm("contact", { fields }));
+  const captcha = await next();
+  assert.deepEqual([captcha.code, captcha.status, captcha.limit, captcha.fix], ["captcha_failed", 422, undefined, "Render the widget again."]);
+  const visitor = await next();
+  assert.deepEqual([visitor.code, visitor.limit, visitor.retryAfter], ["rate_limited", "visitor_per_10_minutes", 300]);
+  assert.equal((await next()).limit, undefined);
+  assert.equal((await next()).limit, undefined, "a website logs it, so it must be a plain name");
+  assert.equal(sent.length, 4);
+});
+
 test("reading and submitting never share a token, and each is reused until shortly before it expires", async () => {
   let now = 0;
   const { cms, sent, tokenRequests } = setup({ now: () => now });

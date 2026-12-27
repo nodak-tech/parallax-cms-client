@@ -1,5 +1,23 @@
 /** One answer on a form: text, or a list of texts such as the ticked checkboxes. Send numbers and true or false as text. */
 export type FormFieldValue = string | string[];
+/**
+ * What your website noticed about the visitor. Everything is optional, and a
+ * missing value is skipped. These can only make Parallax stricter: they never
+ * get a submission past a limit. The README shows how to get each one.
+ */
+export type FormSpamSignals = {
+  /** The value of a hidden field that people leave empty and bots fill in. Any text marks the submission as spam. */
+  honeypot?: string | null;
+  /** Milliseconds between showing the form and sending it. Under 2,000 marks the submission as spam. */
+  elapsedMs?: number | null;
+  /**
+   * The visitor's IP address, to limit how often one visitor can submit. Parallax never stores it.
+   * Take it from a header that your host sets and visitors cannot, never from the form. The README lists them.
+   */
+  visitorIp?: string | null;
+  /** The token from a Cloudflare Turnstile widget, for a form that has Turnstile turned on. */
+  turnstileToken?: string | null;
+};
 /** What `submitForm()` sends. */
 export type FormSubmissionInput = {
   /** The visitor's answers by field name, such as `{ name: "Ada", topics: ["Tickets", "Volunteering"] }`. */
@@ -8,6 +26,8 @@ export type FormSubmissionInput = {
   pageUrl?: string;
   /** `true` checks and stores the submission as a test. Tests are deleted after 24 hours. */
   test?: boolean;
+  /** Helps Parallax recognize spam. See "Stop spam" in the README. */
+  spam?: FormSpamSignals;
   /**
    * Parallax stores a submission once per key, however often it is sent within 24
    * hours. Left out, each call gets its own key, which covers the automatic retry.
@@ -25,7 +45,7 @@ export type FormSubmissionResult = {
   /** When Parallax received it, as a UTC ISO 8601 date-time. */
   receivedAt: string;
 };
-type FormErrorDetails = { status: number; fix?: string; fields?: Record<string, string>; retryAfter?: number; cause?: string };
+type FormErrorDetails = { status: number; fix?: string; fields?: Record<string, string>; retryAfter?: number; limit?: string; cause?: string };
 
 /**
  * Why `submitForm()` failed. Decide what to do by `code`, which never changes
@@ -42,9 +62,11 @@ export class ParallaxFormError extends Error {
   readonly fields?: Record<string, string>;
   /** Seconds to wait before trying again. */
   readonly retryAfter?: number;
+  /** Which limit was reached, such as `"visitor_per_10_minutes"`. The README lists them. */
+  readonly limit?: string;
   /** The key this submission was sent with. Pass it again to retry the same submission without storing it twice. */
   readonly idempotencyKey?: string;
-  constructor(code: string, message: string, { status, fix, fields, retryAfter, cause }: FormErrorDetails) {
+  constructor(code: string, message: string, { status, fix, fields, retryAfter, limit, cause }: FormErrorDetails) {
     super(fix ? `${message} ${fix}` : message, cause === undefined ? undefined : { cause });
     this.name = "ParallaxFormError";
     this.code = code;
@@ -52,12 +74,13 @@ export class ParallaxFormError extends Error {
     this.fix = fix;
     this.fields = fields;
     this.retryAfter = retryAfter;
+    this.limit = limit;
   }
 }
 
 /** A copy for one submission. Submissions made at the same time can share one failed token request, but never a key. */
-export function forSubmission({ code, message, status, fix, fields, retryAfter, cause }: ParallaxFormError, idempotencyKey: string) {
-  return Object.assign(new ParallaxFormError(code, message, { status, fields, retryAfter, cause: cause as string | undefined }), { fix, idempotencyKey });
+export function forSubmission({ code, message, status, fix, fields, retryAfter, limit, cause }: ParallaxFormError, idempotencyKey: string) {
+  return Object.assign(new ParallaxFormError(code, message, { status, fields, retryAfter, limit, cause: cause as string | undefined }), { fix, idempotencyKey });
 }
 const invalid = (field: string, problem: string) =>
   new ParallaxFormError("validation_failed", "1 value is not valid.", { status: 422, fix: `${field}: ${problem}`, fields: { [field]: problem } });
@@ -90,6 +113,8 @@ export async function readRecord(response: Response) {
 }
 export const checkUrl = "Check that the client's url is the address of your Parallax CMS.";
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+/** A code or the name of a limit. Websites log these, so nothing else gets through. */
+const name = (value: unknown) => (typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : undefined);
 export function waitSeconds(response: Response, sent?: unknown) {
   const seconds = Number(sent ?? response.headers.get("retry-after") ?? undefined);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
@@ -106,13 +131,13 @@ export async function formResponseError(response: Response) {
   const redirect = redirectError(response);
   if (redirect) return redirect;
   const error = record((await readRecord(response)).error);
-  const code = text(error.code), message = text(error.message)?.slice(0, 500);
-  if (!code || !/^[a-z][a-z0-9_]{0,63}$/.test(code) || !message) {
+  const code = name(error.code), message = text(error.message)?.slice(0, 500);
+  if (!code || !message) {
     return new ParallaxFormError(response.status === 429 ? "rate_limited" : response.status >= 500 ? "temporarily_unavailable" : "unexpected_response",
       `Form request failed (${response.status}).`, { status: response.status, retryAfter: waitSeconds(response) });
   }
   return new ParallaxFormError(code, message, {
-    status: response.status, fix: text(error.fix)?.slice(0, 2_000), retryAfter: waitSeconds(response, error.retryAfter),
+    status: response.status, fix: text(error.fix)?.slice(0, 2_000), retryAfter: waitSeconds(response, error.retryAfter), limit: name(error.limit),
     fields: error.fields === undefined ? undefined : Object.fromEntries(Object.entries(record(error.fields)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
   });
 }
