@@ -2,6 +2,14 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.8.0 (2026-12-27)
+
+- `submitForm()` takes `spam`: a hidden field (`honeypot`), how long the visitor took (`elapsedMs`), their address (`visitorIp`, to limit each visitor) and a Cloudflare Turnstile token (`turnstileToken`). Each is optional. Parallax saves what looks like spam apart, and emails it to nobody.
+- The README has a "Stop spam" section with the HTML and code to copy. The example now limits each visitor with `visitorIp`, so it no longer needs a rate limiter of your own.
+- `ParallaxFormError` has `limit`, the name of the limit that was reached. A form with Turnstile can answer with the new code `captcha_failed`.
+- New type: `FormSpamSignals`.
+- `spam` needs a Parallax CMS that knows it. An older one refuses the submission with `validation_failed`. Leave `spam` out and everything works as before.
+
 ## 0.7.0 (2026-12-24)
 
 - `submitForm(formKey, { fields })` sends a filled-in form, such as a contact form, from your website's server to Parallax. It returns a typed receipt once the submission is stored.

@@ -334,29 +334,24 @@ const cms = new ParallaxClient({
   clientSecret: process.env.CMS_CLIENT_SECRET!,
 });
 
-// Anyone can post to your form, so limit each visitor, for example to 5 posts a minute.
-// Use your host's or framework's rate limiter here.
-async function allowVisitor(request: Request): Promise<boolean> {
-  if (process.env.NODE_ENV !== "production") return true;
-  throw new Error("Add a limit per visitor before you publish this form.");
-}
-
 // app/contact/submit/route.ts
 export async function POST(request: Request) {
-  if (!(await allowVisitor(request))) {
-    return Response.json({ message: "Please wait a minute and try again." }, { status: 429 });
-  }
   const form = await request.formData();
   const text = (name: string) => String(form.get(name) ?? "");
   try {
     await cms.submitForm("contact", {
       fields: { name: text("name"), email: text("email"), message: text("message") },
       pageUrl: "https://www.example.com/contact", // optional: the page the form is on
+      spam: {
+        honeypot: text("website"), // A hidden field that only bots fill in. "Stop spam" has its HTML.
+        visitorIp: request.headers.get("x-real-ip"), // Limits each visitor. This header is Vercel's: "Stop spam" lists other hosts.
+      },
     });
   } catch (error) {
     if (!(error instanceof ParallaxFormError)) throw error;
     // error.fields is { email: "Enter one valid email address." }: show each one beside its field.
     if (error.code === "validation_failed") return Response.json({ fields: error.fields }, { status: 422 });
+    if (error.code === "rate_limited") return Response.json({ message: "Please wait a few minutes and try again." }, { status: 429 });
     console.error("Contact form:", error.code, error.status, error.fix); // Never log the answers.
     return Response.json({ message: "We could not send your message. Please try again in a few minutes." }, { status: 503 });
   }
@@ -371,21 +366,99 @@ Things to know:
 - **Show the same thank-you for every `status`.** `accepted` is a normal submission, `flagged` looks like spam and `test` is a test. All three are stored. Telling a spammer that they were flagged helps them.
 - **Name each field you send.** Do not pass on everything in the request, because frameworks add hidden fields of their own. A field name starts with a letter and has letters, numbers, `-` and `_`.
 - **A value is text or a list of texts.** Use a list for checkboxes: `form.getAll("topics").map(String)`. Send numbers and true or false as text. Files cannot be sent.
-- **Limit each visitor.** Your form's address is public. Without a limit of your own, one visitor can use up the limits below in about half an hour, and then nobody can submit until midnight UTC. The example refuses to run in production until you add one. Also refuse a post whose `Origin` header names another site.
+- **Limit each visitor.** Your form's address is public. Pass `visitorIp`, and one visitor can submit a form 5 times in 10 minutes. Without it, one visitor can use up the limits below in about half an hour, and then nobody can submit until midnight UTC. Also refuse a post whose `Origin` header names another site.
 - **Try it with `test: true`.** Parallax checks and stores the submission as a test, and deletes it after 24 hours.
 - **`submitForm()` retries for you, once**, after a network error, a 5xx answer or an expired token. It sends the same idempotency key, so the submission is stored once. Each request gives up after 10 seconds.
 - **To catch double clicks too**, disable the button while sending, or pass your own `idempotencyKey`. Put a new `crypto.randomUUID()` in a hidden input each time you render the form, and pass it on. Do this only on a page that is rendered for each visitor. On a cached page every visitor would send the same key, and only the first would get through.
 - **With your own key, handle `idempotency_conflict`.** It means the visitor went back, changed the text and sent it again with the same key. Show the form again with their text and a new key, and tell them the first version may already have been sent.
 - **To try again after a failure**, pass the `idempotencyKey` from the error. The first try may have been stored even though the answer got lost.
 
+### Stop spam
+
+Public forms attract bots. Parallax checks what you pass in `spam`, and every part is optional. What looks like spam is saved under **Spam** in Parallax and emailed to nobody, so a wrong guess is never lost. `submitForm()` still succeeds, with the status `flagged`.
+
+**1. A hidden field.** People never see it, and simple bots fill in everything. Add this inside your `<form>`, and pass it as `honeypot`:
+
+```html
+<div aria-hidden="true" style="position: absolute; left: -10000px">
+  <label>Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+</div>
+```
+
+Screen readers, the Tab key and autofill skip it. Do not use `display: none`, because many bots look for that. If your site does not allow inline styles, move the style to your stylesheet.
+
+**2. The visitor's address.** With `visitorIp`, one visitor can submit a form 5 times in 10 minutes. Parallax turns the address into a code that changes every day, and never stores or logs the address itself. Take it from your host, never from the form:
+
+| Your website runs on | `visitorIp` |
+| --- | --- |
+| Vercel | `request.headers.get("x-real-ip")` |
+| A server behind Cloudflare that only Cloudflare can reach | `request.headers.get("cf-connecting-ip")` |
+| A server behind your own proxy | The header your proxy sets itself, such as `X-Real-IP` in nginx: `proxy_set_header X-Real-IP $remote_addr;` |
+| Node, with nothing in front | `request.socket.remoteAddress` |
+
+If the header can be sent by the visitor, they can choose a new address every time. A value that is not a public address is ignored, such as `127.0.0.1` while you develop. To check your live site, submit the form six times: the sixth is refused with `rate_limited`, and `error.limit` is `visitor_per_10_minutes`.
+
+**3. The time it took.** Nobody fills in a form in under 2 seconds. If your server renders the page for each visitor, sign the time in a hidden field. This works without JavaScript:
+
+```ts
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+const sign = (time: string) => createHmac("sha256", process.env.CMS_CLIENT_SECRET!).update(`form shown at ${time}`).digest("hex");
+
+/** For the page: <input type="hidden" name="shown" value={shownNow()} /> */
+export function shownNow() {
+  const time = String(Date.now());
+  return `${time}.${sign(time)}`;
+}
+
+/** For the route: elapsedMs: elapsedSince(text("shown")) */
+export function elapsedSince(shown: string) {
+  const [time = "", signature = ""] = shown.split(".");
+  const expected = Buffer.from(sign(time)), given = Buffer.from(signature);
+  // A browser always sends it back unchanged, so a missing or changed one counts as too fast.
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return 0;
+  return Date.now() - Number(time);
+}
+```
+
+On a page that is the same for everyone, let the browser measure it. Without JavaScript the field stays empty, so then pass nothing: `elapsedMs: text("elapsed") ? Number(text("elapsed")) : null`.
+
+```html
+<input type="hidden" name="elapsed">
+<script>
+  const elapsed = document.querySelector("[name=elapsed]");
+  elapsed.form.addEventListener("submit", () => { elapsed.value = Math.round(performance.now()); });
+</script>
+```
+
+**4. Turnstile, if spam still gets through.** [Turnstile](https://developers.cloudflare.com/turnstile/) is Cloudflare's free check that a visitor is a person, usually without a puzzle. It works on any website, not only those that use Cloudflare.
+
+1. Create a widget in the Cloudflare dashboard. It gives you a site key and a secret key.
+2. Add the widget inside your `<form>`, with the site key:
+
+   ```html
+   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+   <div class="cf-turnstile" data-sitekey="your-site-key"></div>
+   ```
+
+3. Pass its token: `turnstileToken: text("cf-turnstile-response")`. Publish this first. Parallax ignores the token until Turnstile is on.
+4. In Parallax, open the form's **Settings** and enter the secret key and your website's host names. From then on, a submission without a token is refused.
+
+A token works once and for 5 minutes. When `error.code` is `captcha_failed`, show the form again with the visitor's text and a new widget (`turnstile.reset()` in the browser). If Cloudflare cannot be reached, the submission is saved under Spam instead of being lost.
+
+To try it with [Cloudflare's test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/), add `example.com` to the form's host names, because their answers always name that host.
+
+These signals protect your own inbox. Parallax never trusts them for anything else, and the limits below apply whatever you send.
+
 ### Form errors
 
-`submitForm()` throws a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields`, `retryAfter` (seconds) and `idempotencyKey`. Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
+`submitForm()` throws a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields`, `retryAfter` (seconds), `limit` and `idempotencyKey`. Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
 
 | `code` | `status` | What to do |
 | --- | --- | --- |
 | `validation_failed` | 422 | Show each entry in `fields` beside its field. At most 20 are listed. |
-| `rate_limited` | 429 | Wait `retryAfter` seconds. `message` says which limit was reached. |
+| `rate_limited` | 429 | Wait `retryAfter` seconds. `message` says which limit was reached, and `limit` has its name. |
+| `captcha_failed` | 422 | The Turnstile token is missing, used or refused. Show the widget again and send the new token. |
 | `form_paused` | 409 | Tell visitors the form is closed, or resume it in Parallax. |
 | `form_not_found` | 404 | Check the form's key. `fix` lists the keys your application has. |
 | `idempotency_conflict` | 409 | The key was used for a different submission. Use a new one. |
@@ -403,8 +476,10 @@ Things to know:
 | One submission | 32 KiB and 50 fields |
 | One text | 5,000 characters |
 | One list | 20 texts of 500 characters |
+| Submissions to a form by one visitor, when you pass `visitorIp` | 5 in 10 minutes |
 | Submissions to a form | 30 a minute |
 | Submissions to all forms of an application | 1,000 a day (UTC) |
+| Submissions that look like spam, counted apart | 1,000 a day (UTC) for each application |
 | Test submissions of an application | 100 a day (UTC) |
 | Requests to a form, counting refused ones | 300 a minute |
 | Stored submissions of an application | 10,000 |
@@ -501,14 +576,14 @@ If you are an assistant adding Parallax to a website, follow these rules:
 8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
 10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-11. **Submit forms from the server**, never from browser code. Add a limit per visitor before you call the form finished, and tell the user if you cannot. Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
+11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets, and tell the user if you do not know which header that is. See [Stop spam](#stop-spam). Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
 12. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.7.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.8.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 
