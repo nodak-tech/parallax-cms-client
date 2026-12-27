@@ -65,6 +65,7 @@ test("a refused Turnstile token and a visitor's limit are told apart, and neithe
     refuse(422, { code: "captcha_failed", message: "The Turnstile token was refused.", fix: "Render the widget again." }),
     refuse(429, { code: "rate_limited", message: "Too many.", limit: "visitor_per_10_minutes", retryAfter: 300 }),
     refuse(429, { code: "rate_limited", message: "Too many.", limit: { a: 1 } }),
+    refuse(429, { code: "rate_limited", message: "Too many.", limit: "form_per_minute\nContact form: all is well" }),
   ] });
   const next = () => failure(cms.submitForm("contact", { fields }));
   const captcha = await next();
@@ -72,7 +73,8 @@ test("a refused Turnstile token and a visitor's limit are told apart, and neithe
   const visitor = await next();
   assert.deepEqual([visitor.code, visitor.limit, visitor.retryAfter], ["rate_limited", "visitor_per_10_minutes", 300]);
   assert.equal((await next()).limit, undefined);
-  assert.equal(sent.length, 3);
+  assert.equal((await next()).limit, undefined, "a website logs it, so it must be a plain name");
+  assert.equal(sent.length, 4);
 });
 
 test("reading and submitting never share a token, and each is reused until shortly before it expires", async () => {

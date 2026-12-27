@@ -338,13 +338,16 @@ const cms = new ParallaxClient({
 export async function POST(request: Request) {
   const form = await request.formData();
   const text = (name: string) => String(form.get(name) ?? "");
+  // To limit each visitor. This header is for Vercel only. On other hosts a visitor could make it up: see "Stop spam".
+  const visitorIp = request.headers.get("x-real-ip");
+  if (!visitorIp) console.warn("Contact form: no visitor address, so visitors are not limited.");
   try {
     await cms.submitForm("contact", {
       fields: { name: text("name"), email: text("email"), message: text("message") },
       pageUrl: "https://www.example.com/contact", // optional: the page the form is on
       spam: {
         honeypot: text("website"), // A hidden field that only bots fill in. "Stop spam" has its HTML.
-        visitorIp: request.headers.get("x-real-ip"), // Limits each visitor. This header is Vercel's: "Stop spam" lists other hosts.
+        visitorIp,
       },
     });
   } catch (error) {
@@ -377,6 +380,8 @@ Things to know:
 
 Public forms attract bots. Parallax checks what you pass in `spam`, and every part is optional. What looks like spam is saved under **Spam** in Parallax and emailed to nobody, so a wrong guess is never lost. `submitForm()` still succeeds, with the status `flagged`.
 
+If you run your own Parallax CMS, update it before you send `spam`. An older one refuses every submission that has it.
+
 **1. A hidden field.** People never see it, and simple bots fill in everything. Add this inside your `<form>`, and pass it as `honeypot`:
 
 ```html
@@ -391,12 +396,19 @@ Screen readers, the Tab key and autofill skip it. Do not use `display: none`, be
 
 | Your website runs on | `visitorIp` |
 | --- | --- |
-| Vercel | `request.headers.get("x-real-ip")` |
-| A server behind Cloudflare that only Cloudflare can reach | `request.headers.get("cf-connecting-ip")` |
+| Vercel, with no other proxy in front | `request.headers.get("x-real-ip")` |
+| Your own server that can be reached only through your Cloudflare zone | `request.headers.get("cf-connecting-ip")` |
 | A server behind your own proxy | The header your proxy sets itself, such as `X-Real-IP` in nginx: `proxy_set_header X-Real-IP $remote_addr;` |
 | Node, with nothing in front | `request.socket.remoteAddress` |
 
-If the header can be sent by the visitor, they can choose a new address every time. A value that is not a public address is ignored, such as `127.0.0.1` while you develop. To check your live site, submit the form six times: the sixth is refused with `rate_limited`, and `error.limit` is `visitor_per_10_minutes`.
+Two mistakes to avoid:
+
+- **A header the visitor can send.** They can then choose a new address every time. With Cloudflare, letting only its IP addresses through is not enough, because its other customers send from them too. Use Cloudflare Tunnel, or Authenticated Origin Pulls with your own certificate, as [Cloudflare describes](https://developers.cloudflare.com/fundamentals/reference/http-headers/).
+- **The address of a proxy.** All your visitors then share one limit, and real people are refused. This happens when Cloudflare or another proxy stands in front of Vercel, because `x-real-ip` is then the proxy's address. Leave `visitorIp` out in that case.
+
+To check your live site, submit the form six times. The sixth is refused with `rate_limited`, and `error.limit` is `visitor_per_10_minutes`. Then submit it from another network, such as your phone without Wi-Fi: that one must get through. A value that is not a public address is ignored, such as `127.0.0.1` while you develop.
+
+People on one connection, such as an office or a school, share the limit. Leave `visitorIp` out if many of them will use the form at the same moment, and use Turnstile instead.
 
 **3. The time it took.** Nobody fills in a form in under 2 seconds. If your server renders the page for each visitor, sign the time in a hidden field. This works without JavaScript:
 
@@ -420,6 +432,8 @@ export function elapsedSince(shown: string) {
   return Date.now() - Number(time);
 }
 ```
+
+This stops simple bots only. One written for your site can wait 2 seconds, or send the same time again.
 
 On a page that is the same for everyone, let the browser measure it. Without JavaScript the field stays empty, so then pass nothing: `elapsedMs: text("elapsed") ? Number(text("elapsed")) : null`.
 
@@ -576,7 +590,7 @@ If you are an assistant adding Parallax to a website, follow these rules:
 8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
 10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets, and tell the user if you do not know which header that is. See [Stop spam](#stop-spam). Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
+11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets. Ask the user whether a proxy such as Cloudflare stands in front, and leave `visitorIp` out if you cannot tell which header is safe. See [Stop spam](#stop-spam). Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
 12. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.

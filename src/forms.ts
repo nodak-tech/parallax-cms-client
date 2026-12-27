@@ -12,7 +12,7 @@ export type FormSpamSignals = {
   elapsedMs?: number | null;
   /**
    * The visitor's IP address, to limit how often one visitor can submit. Parallax never stores it.
-   * Take it from your host, never from the form.
+   * Take it from a header that your host sets and visitors cannot, never from the form. The README lists them.
    */
   visitorIp?: string | null;
   /** The token from a Cloudflare Turnstile widget, for a form that has Turnstile turned on. */
@@ -113,6 +113,8 @@ export async function readRecord(response: Response) {
 }
 export const checkUrl = "Check that the client's url is the address of your Parallax CMS.";
 const text = (value: unknown) => (typeof value === "string" && value ? value : undefined);
+/** A code or the name of a limit. Websites log these, so nothing else gets through. */
+const name = (value: unknown) => (typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value) ? value : undefined);
 export function waitSeconds(response: Response, sent?: unknown) {
   const seconds = Number(sent ?? response.headers.get("retry-after") ?? undefined);
   return Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
@@ -129,13 +131,13 @@ export async function formResponseError(response: Response) {
   const redirect = redirectError(response);
   if (redirect) return redirect;
   const error = record((await readRecord(response)).error);
-  const code = text(error.code), message = text(error.message)?.slice(0, 500);
-  if (!code || !/^[a-z][a-z0-9_]{0,63}$/.test(code) || !message) {
+  const code = name(error.code), message = text(error.message)?.slice(0, 500);
+  if (!code || !message) {
     return new ParallaxFormError(response.status === 429 ? "rate_limited" : response.status >= 500 ? "temporarily_unavailable" : "unexpected_response",
       `Form request failed (${response.status}).`, { status: response.status, retryAfter: waitSeconds(response) });
   }
   return new ParallaxFormError(code, message, {
-    status: response.status, fix: text(error.fix)?.slice(0, 2_000), retryAfter: waitSeconds(response, error.retryAfter), limit: text(error.limit)?.slice(0, 64),
+    status: response.status, fix: text(error.fix)?.slice(0, 2_000), retryAfter: waitSeconds(response, error.retryAfter), limit: name(error.limit),
     fields: error.fields === undefined ? undefined : Object.fromEntries(Object.entries(record(error.fields)).filter((entry): entry is [string, string] => typeof entry[1] === "string")),
   });
 }
