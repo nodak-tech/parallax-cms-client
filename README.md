@@ -323,7 +323,14 @@ Things to know:
 
 Send a contact or registration form to Parallax. The page and its design stay yours: the visitor posts to your server, and your server passes the answers on with `submitForm()`.
 
-First create the form in Parallax, on the application your credentials belong to. Each form has a key, such as `contact`. Then handle the post. This is a Next.js route, and any server framework works the same way:
+Your first submission takes about five minutes:
+
+1. Follow [Quick start](#quick-start) up to the `.env` file, if you have not yet.
+2. In Parallax, open **Forms**, choose **New form** and name it "Contact". Its key is then `contact`.
+3. Add the route below to your website, and a page whose `<form method="post">` sends `name`, `email` and `message` to it.
+4. Fill in the form on your website. The message shows under **Forms** in Parallax within a second.
+
+This is a Next.js route, and any server framework works the same way. For React, see also [the server action](#with-a-nextjs-server-action).
 
 ```ts
 import { ParallaxClient, ParallaxFormError } from "@nodak-tech/parallax-cms-client";
@@ -368,6 +375,7 @@ Things to know:
 
 - **Show the same thank-you for every `status`.** `accepted` is a normal submission, `flagged` looks like spam and `test` is a test. All three are stored. Telling a spammer that they were flagged helps them.
 - **Name each field you send.** Do not pass on everything in the request, because frameworks add hidden fields of their own. A field name starts with a letter and has letters, numbers, `-` and `_`.
+- **Check required fields yourself.** Parallax does not know which fields your form has, so an empty or misspelled one is stored as you sent it. It checks sizes, and that the form's reply field (`email`, unless you changed it in Parallax) is empty or one valid address.
 - **A value is text or a list of texts.** Use a list for checkboxes: `form.getAll("topics").map(String)`. Send numbers and true or false as text. Files cannot be sent.
 - **Limit each visitor.** Your form's address is public. Pass `visitorIp`, and one visitor can submit a form 5 times in 10 minutes. Without it, one visitor can use up the limits below in about half an hour, and then nobody can submit until midnight UTC. Also refuse a post whose `Origin` header names another site.
 - **Try it with `test: true`.** Parallax checks and stores the submission as a test, and deletes it after 24 hours.
@@ -375,6 +383,73 @@ Things to know:
 - **To catch double clicks too**, disable the button while sending, or pass your own `idempotencyKey`. Put a new `crypto.randomUUID()` in a hidden input each time you render the form, and pass it on. Do this only on a page that is rendered for each visitor. On a cached page every visitor would send the same key, and only the first would get through.
 - **With your own key, handle `idempotency_conflict`.** It means the visitor went back, changed the text and sent it again with the same key. Show the form again with their text and a new key, and tell them the first version may already have been sent.
 - **To try again after a failure**, pass the `idempotencyKey` from the error. The first try may have been stored even though the answer got lost.
+
+### With a Next.js server action
+
+The same form with React and no route. It works before the page's JavaScript has loaded, and Next.js itself refuses a post from another website. `@/lib/parallax` is your own file that exports the client from [Quick start](#quick-start), as `export const cms = new ParallaxClient({ ... })`.
+
+```ts
+// app/contact/actions.ts
+"use server";
+
+import { headers } from "next/headers";
+import { ParallaxFormError } from "@nodak-tech/parallax-cms-client";
+import { cms } from "@/lib/parallax";
+
+type Answers = { name: string; email: string; message: string };
+export type ContactState = { sent?: boolean; notice?: string; errors?: Record<string, string>; answers?: Answers };
+
+export async function sendContact(_previous: ContactState, form: FormData): Promise<ContactState> {
+  const text = (name: string) => String(form.get(name) ?? "");
+  const answers = { name: text("name"), email: text("email"), message: text("message") };
+  const empty = Object.entries(answers).filter(([, value]) => !value.trim());
+  if (empty.length) return { answers, errors: Object.fromEntries(empty.map(([name]) => [name, "Please fill this in."])) };
+  try {
+    await cms.submitForm("contact", {
+      fields: answers,
+      // "Stop spam" says which header is right on your host. This one is for Vercel only.
+      spam: { honeypot: text("website"), visitorIp: (await headers()).get("x-real-ip") },
+    });
+    return { sent: true };
+  } catch (error) {
+    if (!(error instanceof ParallaxFormError)) throw error;
+    if (error.code === "validation_failed") return { answers, errors: error.fields };
+    if (error.code === "rate_limited") return { answers, notice: "Please wait a few minutes and try again." };
+    console.error("Contact form:", error.code, error.status, error.fix); // Never log the answers.
+    return { answers, notice: "We could not send your message. Please try again in a few minutes." };
+  }
+}
+```
+
+```tsx
+// app/contact/contact-form.tsx
+"use client";
+
+import { useActionState } from "react";
+import { sendContact } from "@/app/contact/actions";
+
+export function ContactForm() {
+  const [{ sent, notice, errors, answers }, action, sending] = useActionState(sendContact, {});
+  if (sent) return <p role="status">Thanks, we got your message.</p>;
+  // React empties the form after each try, so the visitor's answers come back as default values.
+  return (
+    <form action={action}>
+      {notice && <p role="alert">{notice}</p>}
+      <label>Name <input name="name" required defaultValue={answers?.name} /></label>
+      {errors?.name && <p role="alert">{errors.name}</p>}
+      <label>Email <input name="email" type="email" required defaultValue={answers?.email} /></label>
+      {errors?.email && <p role="alert">{errors.email}</p>}
+      <label>Message <textarea name="message" required defaultValue={answers?.message} /></label>
+      {errors?.message && <p role="alert">{errors.message}</p>}
+      {/* Only bots fill this in. */}
+      <div aria-hidden="true" style={{ position: "absolute", left: -10000 }}>
+        <label>Leave this empty <input name="website" tabIndex={-1} autoComplete="off" /></label>
+      </div>
+      <button disabled={sending}>Send</button>
+    </form>
+  );
+}
+```
 
 ### Stop spam
 
@@ -590,7 +665,7 @@ If you are an assistant adding Parallax to a website, follow these rules:
 8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
 10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets. Ask the user whether a proxy such as Cloudflare stands in front, and leave `visitorIp` out if you cannot tell which header is safe. See [Stop spam](#stop-spam). Name each field, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
+11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets. Ask the user whether a proxy such as Cloudflare stands in front, and leave `visitorIp` out if you cannot tell which header is safe. See [Stop spam](#stop-spam). Name each field, check the required ones yourself because Parallax stores empty answers, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
 12. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.

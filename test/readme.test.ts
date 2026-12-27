@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ParallaxClient } from "@nodak-tech/parallax-cms-client";
 
@@ -17,7 +17,15 @@ test("every TypeScript example in the README type-checks against the client", t 
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const files: string[] = [];
   for (const section of readme.split(/^## /m).slice(1)) {
-    const blocks = [...section.matchAll(/^```(ts|tsx)\n([\s\S]*?)^```/gm)];
+    const blocks = [...section.matchAll(/^```(ts|tsx)\n([\s\S]*?)^```/gm)].filter(([, , code]) => {
+      // An example that starts with its own path is a file of the website, which others import.
+      const path = /^\/\/ (app\/\S+\.tsx?)\n/.exec(code)?.[1];
+      if (!path) return true;
+      mkdirSync(dirname(join(work, path)), { recursive: true });
+      writeFileSync(join(work, path), code);
+      files.push(path);
+      return false;
+    });
     if (!blocks.length) continue;
     let code = blocks.map(block => block[2]).join("\n");
     if (!code.includes("new ParallaxClient(")) {
@@ -27,11 +35,16 @@ test("every TypeScript example in the README type-checks against the client", t 
     writeFileSync(join(work, file), `${code}\nexport {};\n`);
     files.push(file);
   }
+  // What those files import from the website and from Next.js, which is not installed here.
+  mkdirSync(join(work, "lib"));
+  writeFileSync(join(work, "lib/parallax.ts"), 'import type { ParallaxClient } from "@nodak-tech/parallax-cms-client";\nexport declare const cms: ParallaxClient;\n');
+  writeFileSync(join(work, "next.d.ts"), 'declare module "next/headers" { export function headers(): Promise<Headers>; }\n');
+  files.push("next.d.ts");
   assert.ok(files.length >= 7, "the README keeps an example for each kind of content");
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify({
     compilerOptions: {
       target: "ES2022", lib: ["es2022", "dom"], types: ["node"], module: "ESNext", moduleResolution: "bundler",
-      jsx: "react-jsx", strict: true, skipLibCheck: true, noEmit: true,
+      jsx: "react-jsx", strict: true, skipLibCheck: true, noEmit: true, paths: { "@/*": ["./*"] },
     },
     files,
   }));

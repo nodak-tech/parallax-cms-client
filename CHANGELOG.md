@@ -2,6 +2,14 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.8.1 (2026-12-27)
+
+Only the README changes. The code is the same as in 0.8.0.
+
+- "Forms" starts with the steps to your first submission.
+- New example: a contact form with a Next.js server action.
+- It now says that Parallax does not check required fields: an empty answer is stored as you sent it, so check them on your server.
+
 ## 0.8.0 (2026-12-27)
 
 - `submitForm()` takes `spam`: a hidden field (`honeypot`), how long the visitor took (`elapsedMs`), their address (`visitorIp`, to limit each visitor) and a Cloudflare Turnstile token (`turnstileToken`). Each is optional. Parallax saves what looks like spam apart, and emails it to nobody.
