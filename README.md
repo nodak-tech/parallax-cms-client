@@ -553,7 +553,7 @@ These signals protect your own inbox. Parallax never trusts them for anything el
 | `form_paused` | 409 | Tell visitors the form is closed, or resume it in Parallax. |
 | `form_not_found` | 404 | Check the form's key. `fix` lists the keys your application has. |
 | `idempotency_conflict` | 409 | The key was used for a different submission. Use a new one. |
-| `storage_limit_reached` | 429 | Delete old submissions in Parallax. |
+| `storage_limit_reached` | 429 | The submission looks like spam, and no more spam can be stored. Delete some under Spam in Parallax. |
 | `payload_too_large` | 413 | Shorten the answers. |
 | `unauthenticated` | 401, or 4xx for a token | Check `CMS_URL`, `CMS_CLIENT_ID` and `CMS_CLIENT_SECRET`. |
 | `temporarily_unavailable` | 5xx | Already tried twice. Ask the visitor to try again later. |
@@ -573,8 +573,8 @@ These signals protect your own inbox. Parallax never trusts them for anything el
 | Submissions that look like spam, counted apart | 1,000 a day (UTC) for each application |
 | Test submissions of an application | 100 a day (UTC) |
 | Requests to a form, counting refused ones | 300 a minute |
-| Stored submissions of an application | 10,000 |
-| Stored submissions of all your applications | 25,000 |
+| Stored submissions | No limit |
+| Stored submissions that look like spam | 10,000 for an application and 25,000 for all of yours, each for 90 days at most |
 
 ### Without this client
 
