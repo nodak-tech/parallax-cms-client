@@ -260,3 +260,100 @@ test("mistakes in the call fail with the API's codes before anything is sent", a
   }
   assert.deepEqual([sent.length, tokenRequests.length], [0, 0]);
 });
+
+const KEY = "0x4AAAAAAAsite-key_1";
+/** A client whose requests for settings get `answers` in turn. The last one repeats. */
+function withSettings(answers: Answer[], tokens?: Answer[]) {
+  let now = 1_000_000, count = 0;
+  const made = setup({ tokens, now: () => now, answers: Array.from({ length: 200 }, () => () => answers[Math.min(count++, answers.length - 1)]()) });
+  return { ...made, wait: (ms: number) => { now += ms; } };
+}
+const settings = (enabled: boolean, siteKey: unknown, formKey = "contact"): Answer => () => Response.json({ formKey, turnstile: { enabled, siteKey }, later: "ignored" });
+
+test("formSettings() reads whether Turnstile is on and its site key, with the forms token", async () => {
+  const { cms, sent, tokenRequests } = withSettings([settings(true, KEY)]);
+  const result = await cms.formSettings("contact");
+  assert.deepEqual(result, { formKey: "contact", turnstile: { enabled: true, siteKey: KEY } });
+  assert.deepEqual([sent[0].url, sent[0].headers.get("authorization")], ["https://cms.example/api/v1/forms/contact", "Bearer forms:submit-1"]);
+  assert.equal(tokenRequests[0].get("scope"), "forms:submit");
+  assert.deepEqual((await withSettings([settings(false, null)]).cms.formSettings("contact")).turnstile, { enabled: false, siteKey: null });
+  for (const key of ["", "../applications", "Contact", undefined as unknown as string]) {
+    const error = await failure(cms.formSettings(key));
+    assert.deepEqual([error.code, sent.length], ["form_not_found", 1]);
+    assert.match(error.message, /^formSettings\(\) needs/);
+  }
+});
+
+test("formSettings() asks Parallax once in 5 minutes for each form, and nobody can change the kept answer", async () => {
+  const { cms, sent, wait } = withSettings([settings(true, KEY), settings(true, "0x-new"), settings(true, KEY, "join")]);
+  const [first] = await Promise.all([cms.formSettings("contact"), cms.formSettings("contact")]);
+  first.turnstile.siteKey = "changed";
+  wait(299_000);
+  assert.equal((await cms.formSettings("contact")).turnstile.siteKey, KEY);
+  assert.equal(sent.length, 1);
+  wait(1_000);
+  assert.equal((await cms.formSettings("contact")).turnstile.siteKey, "0x-new");
+  await cms.formSettings("join");
+  assert.deepEqual(sent.map(({ url }) => url.split("/").at(-1)), ["contact", "contact", "join"]);
+});
+
+test("a refused Turnstile token makes the next formSettings() ask again, at most every 10 seconds", async () => {
+  const captcha = refuse(422, { code: "captcha_failed", message: "Refused." });
+  const { cms, sent, wait } = withSettings([settings(true, "0x-old"), captcha, captcha, settings(true, "0x-new"), refuse(422, { code: "validation_failed", message: "No." })]);
+  await cms.formSettings("contact");
+  wait(9_000);
+  await failure(cms.submitForm("contact", { fields }));
+  assert.equal((await cms.formSettings("contact")).turnstile.siteKey, "0x-old", "bots with bad tokens cannot make every page view ask");
+  wait(1_000);
+  await failure(cms.submitForm("contact", { fields }));
+  assert.equal((await cms.formSettings("contact")).turnstile.siteKey, "0x-new");
+  wait(60_000);
+  await failure(cms.submitForm("contact", { fields }));
+  await cms.formSettings("contact");
+  assert.equal(sent.length, 5, "another refusal says nothing about the keys");
+});
+
+test("when Parallax cannot be reached, formSettings() fails soon, says what to show, and asks again after 10 seconds", async () => {
+  const offline = () => { throw new TypeError("fetch failed", { cause: Object.assign(new Error("top-secret"), { code: "ECONNREFUSED" }) }); };
+  const { cms, sent, wait } = withSettings([offline, settings(true, KEY)]);
+  const error = await failure(cms.formSettings("contact"));
+  assert.deepEqual([error.code, error.status, error.cause], ["network_error", 0, "TypeError, ECONNREFUSED"]);
+  assert.match(error.message, /say that the form cannot be sent right now/);
+  assert.equal((await failure(cms.formSettings("contact"))).code, "network_error");
+  assert.equal(sent.length, 1);
+  wait(10_000);
+  assert.equal((await cms.formSettings("contact")).turnstile.siteKey, KEY);
+});
+
+test("formSettings() gives up after 3 seconds, also while it waits for a token", async () => {
+  const never = () => new Promise<Response>(() => {});
+  const started = Date.now();
+  const errors = await Promise.all([withSettings([never]), withSettings([settings(true, KEY)], [never])].map(({ cms }) => failure(cms.formSettings("contact"))));
+  assert.deepEqual(errors.map(({ code, cause }) => [code, cause]), [["network_error", "TimeoutError"], ["network_error", "TimeoutError"]]);
+  assert.ok(Date.now() - started < 5_000);
+});
+
+test("formSettings() renews an expired token once, and explains refusals and answers that are not settings", async () => {
+  const expired = refuse(401, { code: "unauthenticated", message: "Expired." });
+  const renewed = withSettings([expired, settings(true, KEY)]);
+  assert.equal((await renewed.cms.formSettings("contact")).turnstile.siteKey, KEY);
+  assert.equal(renewed.tokenRequests.length, 2);
+  const cases: [Answer, string, RegExp][] = [
+    [expired, "unauthenticated", /Expired/],
+    [refuse(404, { code: "form_not_found", message: "No form.", fix: "This application's forms: join." }), "form_not_found", /forms: join/],
+    [refuse(429, { code: "rate_limited", message: "Too many.", limit: "settings_per_minute" }), "rate_limited", /Too many/],
+    [() => new Response("<html>Not found</html>", { status: 404 }), "unexpected_response", /Update it to use formSettings/],
+    [() => new Response(null, { status: 307, headers: { location: "https://evil.example" } }), "unexpected_response", /redirect/],
+    [() => new Response("<html>"), "unexpected_response", /not this form's settings/],
+    [settings(true, '"><script>'), "unexpected_response", /not this form's settings/],
+    [settings(true, KEY, "join"), "unexpected_response", /not this form's settings/],
+    [settings(true, KEY, "<script>"), "unexpected_response", /not this form's settings/],
+    [settings(true, 7), "unexpected_response", /not this form's settings/],
+    [() => Response.json({ formKey: "contact", turnstile: { enabled: "yes" } }), "unexpected_response", /not this form's settings/],
+  ];
+  for (const [answer, code, message] of cases) {
+    const error = await failure(withSettings([answer]).cms.formSettings("contact"));
+    assert.equal(error.code, code);
+    assert.match(error.message, message);
+  }
+});
