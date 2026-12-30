@@ -428,7 +428,7 @@ export class ParallaxClient {
       const response = await (this.options.fetch || fetch)(`${this.options.url}/api/v1/forms/${formKey}`, {
         cache: "no-store", ...formRequest(SETTINGS_TIMEOUT_MS), headers: { Authorization: `Bearer ${token}` },
       });
-      if (response.ok) return readSettings(response);
+      if (response.ok) return readSettings(response, formKey);
       if (response.status === 401 && this.tokens.forms?.value === token) this.tokens.forms = undefined;
       if (response.status !== 401 || attempt > 0) throw await formSettingsError(response);
     }

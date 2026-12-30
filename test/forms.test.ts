@@ -268,7 +268,7 @@ function withSettings(answers: Answer[], tokens?: Answer[]) {
   const made = setup({ tokens, now: () => now, answers: Array.from({ length: 200 }, () => () => answers[Math.min(count++, answers.length - 1)]()) });
   return { ...made, wait: (ms: number) => { now += ms; } };
 }
-const settings = (enabled: boolean, siteKey: unknown): Answer => () => Response.json({ formKey: "contact", turnstile: { enabled, siteKey }, later: "ignored" });
+const settings = (enabled: boolean, siteKey: unknown, formKey = "contact"): Answer => () => Response.json({ formKey, turnstile: { enabled, siteKey }, later: "ignored" });
 
 test("formSettings() reads whether Turnstile is on and its site key, with the forms token", async () => {
   const { cms, sent, tokenRequests } = withSettings([settings(true, KEY)]);
@@ -285,7 +285,7 @@ test("formSettings() reads whether Turnstile is on and its site key, with the fo
 });
 
 test("formSettings() asks Parallax once in 5 minutes for each form, and nobody can change the kept answer", async () => {
-  const { cms, sent, wait } = withSettings([settings(true, KEY), settings(true, "0x-new")]);
+  const { cms, sent, wait } = withSettings([settings(true, KEY), settings(true, "0x-new"), settings(true, KEY, "join")]);
   const [first] = await Promise.all([cms.formSettings("contact"), cms.formSettings("contact")]);
   first.turnstile.siteKey = "changed";
   wait(299_000);
@@ -344,10 +344,12 @@ test("formSettings() renews an expired token once, and explains refusals and ans
     [refuse(429, { code: "rate_limited", message: "Too many.", limit: "settings_per_minute" }), "rate_limited", /Too many/],
     [() => new Response("<html>Not found</html>", { status: 404 }), "unexpected_response", /Update it to use formSettings/],
     [() => new Response(null, { status: 307, headers: { location: "https://evil.example" } }), "unexpected_response", /redirect/],
-    [() => new Response("<html>"), "unexpected_response", /not a form's settings/],
-    [settings(true, '"><script>'), "unexpected_response", /not a form's settings/],
-    [settings(true, 7), "unexpected_response", /not a form's settings/],
-    [() => Response.json({ formKey: "contact", turnstile: { enabled: "yes" } }), "unexpected_response", /not a form's settings/],
+    [() => new Response("<html>"), "unexpected_response", /not this form's settings/],
+    [settings(true, '"><script>'), "unexpected_response", /not this form's settings/],
+    [settings(true, KEY, "join"), "unexpected_response", /not this form's settings/],
+    [settings(true, KEY, "<script>"), "unexpected_response", /not this form's settings/],
+    [settings(true, 7), "unexpected_response", /not this form's settings/],
+    [() => Response.json({ formKey: "contact", turnstile: { enabled: "yes" } }), "unexpected_response", /not this form's settings/],
   ];
   for (const [answer, code, message] of cases) {
     const error = await failure(withSettings([answer]).cms.formSettings("contact"));

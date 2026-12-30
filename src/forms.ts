@@ -164,13 +164,13 @@ export async function formReceipt(response: Response) {
   return { id, status, formKey, receivedAt } as FormSubmissionResult;
 }
 
-/** The settings in a successful answer. A website puts the site key in its HTML, so only a plain key gets through. */
-export async function readSettings(response: Response): Promise<FormSettings> {
+/** The settings of the form that was asked for. A website puts them in its HTML, so only plain keys get through. */
+export async function readSettings(response: Response, asked: string): Promise<FormSettings> {
   const { formKey, turnstile } = await readRecord(response), { enabled, siteKey = null } = record(turnstile);
-  if (!text(formKey) || typeof enabled !== "boolean" || !(siteKey === null || (typeof siteKey === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(siteKey)))) {
-    throw new ParallaxFormError("unexpected_response", "The answer was not a form's settings.", { status: response.status, fix: checkUrl });
+  if (formKey !== asked || typeof enabled !== "boolean" || !(siteKey === null || (typeof siteKey === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(siteKey)))) {
+    throw new ParallaxFormError("unexpected_response", "The answer was not this form's settings.", { status: response.status, fix: checkUrl });
   }
-  return { formKey: formKey as string, turnstile: { enabled, siteKey } };
+  return { formKey: asked, turnstile: { enabled, siteKey } };
 }
 /** Why the settings could not be read. A CMS from before `formSettings()` has no such address. */
 export async function formSettingsError(response: Response) {
