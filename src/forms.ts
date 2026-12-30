@@ -45,10 +45,20 @@ export type FormSubmissionResult = {
   /** When Parallax received it, as a UTC ISO 8601 date-time. */
   receivedAt: string;
 };
+/** What `formSettings()` returns. All of it may be shown to visitors. */
+export type FormSettings = {
+  formKey: string;
+  turnstile: {
+    /** Whether Parallax refuses submissions to this form without a Turnstile token. */
+    enabled: boolean;
+    /** The key to show the widget with. Null when Turnstile is off, or when nobody entered the site key in Parallax yet. */
+    siteKey: string | null;
+  };
+};
 type FormErrorDetails = { status: number; fix?: string; fields?: Record<string, string>; retryAfter?: number; limit?: string; cause?: string };
 
 /**
- * Why `submitForm()` failed. Decide what to do by `code`, which never changes
+ * Why `submitForm()` or `formSettings()` failed. Decide what to do by `code`, which never changes
  * meaning. `message` is for you and your logs, not for visitors.
  */
 export class ParallaxFormError extends Error {
@@ -86,11 +96,14 @@ const invalid = (field: string, problem: string) =>
   new ParallaxFormError("validation_failed", "1 value is not valid.", { status: 422, fix: `${field}: ${problem}`, fields: { [field]: problem } });
 const isAnswer = (value: unknown) => typeof value === "string" || (Array.isArray(value) && Array.from(value).every(item => typeof item === "string"));
 
+export function checkFormKey(method: string, formKey: string) {
+  if (typeof formKey !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(formKey)) {
+    throw new ParallaxFormError("form_not_found", `${method}() needs the form's key.`, { status: 404, fix: 'A key is lowercase letters, numbers and hyphens, such as "contact". Copy it from the form in Parallax.' });
+  }
+}
 /** Mistakes in the call itself, found before anything is sent. Parallax checks everything else. */
 export function checkFormSubmission(formKey: string, input: FormSubmissionInput) {
-  if (typeof formKey !== "string" || !/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/.test(formKey)) {
-    throw new ParallaxFormError("form_not_found", "submitForm() needs the form's key.", { status: 404, fix: 'A key is lowercase letters, numbers and hyphens, such as "contact". Copy it from the form in Parallax.' });
-  }
+  checkFormKey("submitForm", formKey);
   const fields: unknown = input?.fields;
   // FormData, URLSearchParams, Map and arrays all become {} or a list in JSON, so the answers would be lost.
   if (typeof fields !== "object" || fields === null || Symbol.iterator in fields) {
@@ -123,7 +136,7 @@ export function waitSeconds(response: Response, sent?: unknown) {
 /** Redirects are not followed. In some runtimes one arrives without its status, as 0. */
 export function redirectError({ status, type }: Response) {
   if (type !== "opaqueredirect" && (status < 300 || status > 399)) return;
-  return new ParallaxFormError("unexpected_response", "The client's url answered with a redirect, so the form was not sent on.", { status: status || 302, fix: "Set the client's url to the final address of your Parallax CMS, starting with https://." });
+  return new ParallaxFormError("unexpected_response", "The client's url answered with a redirect, so nothing was sent on.", { status: status || 302, fix: "Set the client's url to the final address of your Parallax CMS, starting with https://." });
 }
 
 /** The error in Parallax's answer. Something in between, such as a proxy, may have answered instead, without one. */
@@ -151,6 +164,21 @@ export async function formReceipt(response: Response) {
   return { id, status, formKey, receivedAt } as FormSubmissionResult;
 }
 
+/** The settings in a successful answer. A website puts the site key in its HTML, so only a plain key gets through. */
+export async function readSettings(response: Response): Promise<FormSettings> {
+  const { formKey, turnstile } = await readRecord(response), { enabled, siteKey = null } = record(turnstile);
+  if (!text(formKey) || typeof enabled !== "boolean" || !(siteKey === null || (typeof siteKey === "string" && /^[A-Za-z0-9_-]{1,100}$/.test(siteKey)))) {
+    throw new ParallaxFormError("unexpected_response", "The answer was not a form's settings.", { status: response.status, fix: checkUrl });
+  }
+  return { formKey: formKey as string, turnstile: { enabled, siteKey } };
+}
+/** Why the settings could not be read. A CMS from before `formSettings()` has no such address. */
+export async function formSettingsError(response: Response) {
+  const error = await formResponseError(response);
+  if (error.code !== "unexpected_response" || response.status !== 404) return error;
+  return new ParallaxFormError(error.code, "Your Parallax CMS cannot tell a form's settings yet.", { status: 404, fix: `Update it to use formSettings(). ${checkUrl}` });
+}
+
 /** A refused request for a forms token. The answer is OAuth's, not the forms API's. */
 export function formTokenError(status: number, retryAfter?: number) {
   const message = `Unable to obtain a forms token (${status}).`;
@@ -164,11 +192,11 @@ export function formTokenError(status: number, retryAfter?: number) {
  * the kind of failure is kept, such as "TypeError, ECONNREFUSED". The original
  * error can hold the raw answer, and with it what the visitor wrote or a token.
  */
-export function formNetworkError(error: unknown) {
+export function formNetworkError(error: unknown, fix = "The submission may or may not be stored. To try again, pass this error's idempotencyKey, so it is stored once.") {
   const kinds: string[] = [];
   for (let at: unknown = error, depth = 0; typeof at === "object" && at !== null && depth < 4; at = (at as { cause?: unknown }).cause, depth++) {
     const { name, code } = at as { name?: unknown; code?: unknown };
     for (const kind of [name, code]) if (typeof kind === "string" && /^\w{1,64}$/.test(kind) && kind !== "Error" && !kinds.includes(kind)) kinds.push(kind);
   }
-  return new ParallaxFormError("network_error", "Parallax could not be reached.", { status: 0, cause: kinds.join(", ") || undefined, fix: "The submission may or may not be stored. To try again, pass this error's idempotencyKey, so it is stored once." });
+  return new ParallaxFormError("network_error", "Parallax could not be reached.", { status: 0, cause: kinds.join(", ") || undefined, fix });
 }

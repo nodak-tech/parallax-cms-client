@@ -1,10 +1,10 @@
-import { checkFormSubmission, checkUrl, formNetworkError, forSubmission, formReceipt, formResponseError, formTokenError, ParallaxFormError, readRecord, redirectError, waitSeconds, type FormSubmissionInput, type FormSubmissionResult } from "./forms";
+import { checkFormKey, checkFormSubmission, checkUrl, formNetworkError, forSubmission, formReceipt, formResponseError, formSettingsError, formTokenError, ParallaxFormError, readRecord, readSettings, redirectError, waitSeconds, type FormSettings, type FormSubmissionInput, type FormSubmissionResult } from "./forms";
 import type { ImageSize } from "./images";
 export { imageCaption, markdownImage, markdownImageAlt, markdownImageTitle, rehypeImageCaptions } from "./captions";
 export { sizedMediaUrl, sizedSource, sizedUrl } from "./images";
 export type { ImageSize, SizedImage } from "./images";
 export { ParallaxFormError } from "./forms";
-export type { FormFieldValue, FormSpamSignals, FormSubmissionInput, FormSubmissionResult } from "./forms";
+export type { FormFieldValue, FormSettings, FormSpamSignals, FormSubmissionInput, FormSubmissionResult } from "./forms";
 /**
  * The picture on an article or event. `url`, `width` and `height` are the
  * full-size image, which can be several megabytes. `sizes` lists its smaller
@@ -161,12 +161,16 @@ const tokenUses = {
 };
 type TokenUse = keyof typeof tokenUses;
 const FORM_TIMEOUT_MS = 10_000, FORM_RETRY_DELAY_MS = 500, FORM_REFUSAL_SECONDS = 60;
+/** Parallax and the README name the five minutes: real visitors can be refused for so long after a key changes. */
+const SETTINGS_KEPT_MS = 300_000, SETTINGS_TIMEOUT_MS = 3_000;
+/** So that a failure, or bots with bad tokens, cannot make every page view ask Parallax. */
+const SETTINGS_AGAIN_MS = 10_000;
 /**
  * A visitor is waiting for the answer, so a form request gives up instead of
  * hanging. It never follows a redirect: that would send what the visitor wrote
  * on to wherever it points, even to another host or without encryption.
  */
-const formRequest = () => ({ signal: AbortSignal.timeout(FORM_TIMEOUT_MS), redirect: "manual" as const });
+const formRequest = (timeout = FORM_TIMEOUT_MS) => ({ signal: AbortSignal.timeout(timeout), redirect: "manual" as const });
 
 /**
  * Server-side client. Never bundle application credentials into browser JavaScript.
@@ -175,6 +179,7 @@ const formRequest = () => ({ signal: AbortSignal.timeout(FORM_TIMEOUT_MS), redir
 export class ParallaxClient {
   private tokens: { [use in TokenUse]?: { value: string; expiresAt: number } } = {};
   private renewing: { [use in TokenUse]?: Promise<string> } = {};
+  private formSettingsKept = new Map<string, { answer: Promise<FormSettings>; readAt: number; until: number }>();
   private formsRefused?: { status: number; until: number };
   constructor(private options: { url: string; clientId: string; clientSecret: string; fetch?: typeof fetch; now?: () => number }) {
     if (typeof window !== "undefined") throw new Error("ParallaxClient must run on your server.");
@@ -373,12 +378,59 @@ export class ParallaxClient {
         expired = response.status === 401;
         // Another submission may already have renewed it.
         if (expired && this.tokens.forms?.value === token) this.tokens.forms = undefined;
-        throw await formResponseError(response);
+        const refused = await formResponseError(response);
+        // Perhaps the Turnstile keys changed. The next formSettings() asks again, so the visitor's next try can work.
+        const kept = refused.code === "captcha_failed" && this.formSettingsKept.get(formKey);
+        if (kept) kept.until = Math.min(kept.until, kept.readAt + SETTINGS_AGAIN_MS);
+        throw refused;
       } catch (cause) {
         const error = cause instanceof ParallaxFormError ? cause : formNetworkError(cause);
         if (attempt > 0 || !(expired || error.status === 0 || error.status >= 500)) throw forSubmission(error, idempotencyKey);
         if (!expired) await new Promise(resolve => setTimeout(resolve, FORM_RETRY_DELAY_MS));
       }
+    }
+  }
+  /**
+   * What your page needs to show one of your application's forms: whether
+   * Turnstile is on, and the site key for its widget. Call it each time the
+   * page is rendered: the answer is kept for 5 minutes, so few calls ask
+   * Parallax. It throws a `ParallaxFormError` after 3 seconds without an
+   * answer. Then show your page anyway, and say that the form cannot be sent
+   * right now.
+   */
+  async formSettings(formKey: string): Promise<FormSettings> {
+    checkFormKey("formSettings", formKey);
+    const now = this.options.now || Date.now;
+    let kept = this.formSettingsKept.get(formKey);
+    if (!kept || kept.until <= now()) {
+      const read = { answer: this.readFormSettings(formKey), readAt: now(), until: now() + SETTINGS_KEPT_MS };
+      read.answer.catch(() => { read.until = now() + SETTINGS_AGAIN_MS; });
+      // A website has a few forms. More means that the key comes from a visitor.
+      if (this.formSettingsKept.size >= 100) this.formSettingsKept.clear();
+      this.formSettingsKept.set(formKey, kept = read);
+    }
+    const settings = await kept.answer;
+    return { ...settings, turnstile: { ...settings.turnstile } };
+  }
+  private async readFormSettings(formKey: string) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Around everything, because the token may have to be renewed first, and submissions share that request.
+    const late = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new DOMException("", "TimeoutError")), SETTINGS_TIMEOUT_MS); });
+    try {
+      return await Promise.race([late, this.requestFormSettings(formKey)]);
+    } catch (error) {
+      throw error instanceof ParallaxFormError ? error : formNetworkError(error, "Show your page anyway, and say that the form cannot be sent right now.");
+    } finally { clearTimeout(timer); }
+  }
+  private async requestFormSettings(formKey: string) {
+    for (let attempt = 0; ; attempt++) {
+      const token = await this.accessToken("forms");
+      const response = await (this.options.fetch || fetch)(`${this.options.url}/api/v1/forms/${formKey}`, {
+        cache: "no-store", ...formRequest(SETTINGS_TIMEOUT_MS), headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.ok) return readSettings(response);
+      if (response.status === 401 && this.tokens.forms?.value === token) this.tokens.forms = undefined;
+      if (response.status !== 401 || attempt > 0) throw await formSettingsError(response);
     }
   }
   async query<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {

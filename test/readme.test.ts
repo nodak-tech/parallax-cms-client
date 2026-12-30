@@ -38,7 +38,7 @@ test("every TypeScript example in the README type-checks against the client", t 
   // What those files import from the website and from Next.js, which is not installed here.
   mkdirSync(join(work, "lib"));
   writeFileSync(join(work, "lib/parallax.ts"), 'import type { ParallaxClient } from "@nodak-tech/parallax-cms-client";\nexport declare const cms: ParallaxClient;\n');
-  writeFileSync(join(work, "next.d.ts"), 'declare module "next/headers" { export function headers(): Promise<Headers>; }\n');
+  writeFileSync(join(work, "next.d.ts"), 'declare module "next/headers" { export function headers(): Promise<Headers>; }\ndeclare module "next/server" { export function connection(): Promise<void>; }\n');
   files.push("next.d.ts");
   assert.ok(files.length >= 7, "the README keeps an example for each kind of content");
   writeFileSync(join(work, "tsconfig.json"), JSON.stringify({

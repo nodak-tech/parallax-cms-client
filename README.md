@@ -524,18 +524,49 @@ On a page that is the same for everyone, let the browser measure it. Without Jav
 
 **4. Turnstile, if spam still gets through.** [Turnstile](https://developers.cloudflare.com/turnstile/) is Cloudflare's free check that a visitor is a person, usually without a puzzle. It works on any website, not only those that use Cloudflare.
 
-1. Create a widget in the Cloudflare dashboard. It gives you a site key and a secret key.
-2. Add the widget inside your `<form>`, with the site key:
+1. Create a widget in the Cloudflare dashboard. It gives you a site key, which is public, and a secret key. You enter both in Parallax later, so neither goes into your code.
+2. Ask Parallax with `formSettings()` whether to show the widget, and with which site key. This is a Next.js page, and any server framework works the same way:
 
-   ```html
-   <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
-   <div class="cf-turnstile" data-sitekey="your-site-key"></div>
+   ```tsx
+   // app/contact/page.tsx
+   import { connection } from "next/server";
+   import type { ParallaxFormError } from "@nodak-tech/parallax-cms-client";
+   import { cms } from "@/lib/parallax";
+
+   export default async function ContactPage() {
+     await connection(); // Render the page for each visit. A prerendered one would keep an old site key.
+     const settings = await cms.formSettings("contact").catch((error: ParallaxFormError) => {
+       console.error("Contact form:", error.code, error.status, error.fix);
+       return null;
+     });
+     if (!settings) return <p role="alert">This form cannot be sent right now. Please try again in a few minutes.</p>;
+     const { enabled, siteKey } = settings.turnstile;
+     return (
+       <form method="post" action="/contact/submit">
+         {/* Your fields, and the hidden field from step 1. */}
+         {enabled && siteKey && <>
+           <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer />
+           <div className="cf-turnstile" data-sitekey={siteKey} />
+         </>}
+         <button>Send</button>
+       </form>
+     );
+   }
    ```
 
-3. Pass its token: `turnstileToken: text("cf-turnstile-response")`. Publish this first. Parallax ignores the token until Turnstile is on.
-4. In Parallax, open the form's **Settings** and enter the secret key and your website's host names. From then on, a submission without a token is refused.
+3. In your route, pass the widget's token: `turnstileToken: text("cf-turnstile-response")`.
+4. Publish this. Nothing changes for visitors yet.
+5. In Parallax, open the form's **Settings**, set up Turnstile, and enter your website's host names and both keys. From then on, a submission without a token is refused. The widget appears on your website within 5 minutes.
 
-A token works once and for 5 minutes. When `error.code` is `captcha_failed`, show the form again with the visitor's text and a new widget (`turnstile.reset()` in the browser). If Cloudflare cannot be reached, the submission is saved under Spam instead of being lost.
+A token works once and for 5 minutes. When `error.code` is `captcha_failed`, call `formSettings()` again and show the form with the visitor's text and a new widget. Do not only call `turnstile.reset()` in the browser: if the keys changed while the page was open, the widget needs the new site key. If Cloudflare cannot be reached, the submission is saved under Spam instead of being lost.
+
+About `formSettings()`:
+
+- **It keeps the answer for 5 minutes** in your server's memory, so most page views do not wait for Parallax. After you change the keys, visitors can be refused for up to 5 minutes. A page that you cache yourself adds its own time, so do not cache a page with a form for long.
+- **It gives up after 3 seconds** and throws a [`ParallaxFormError`](#form-errors). It then asks Parallax again after 10 seconds at the earliest. Show the page anyway, as above.
+- **`enabled` is true and `siteKey` is null** when nobody entered the site key in Parallax. The form then needs a token all the same, so enter the key there, or use the one in your own code: `siteKey ?? process.env.TURNSTILE_SITE_KEY`.
+- **It never returns the secret key**, the host names or who gets the emails.
+- If you run your own Parallax CMS, update it first. An older one does not know `formSettings()`.
 
 To try it with [Cloudflare's test keys](https://developers.cloudflare.com/turnstile/troubleshooting/testing/), add `example.com` to the form's host names, because their answers always name that host.
 
@@ -543,21 +574,21 @@ These signals protect your own inbox. Parallax never trusts them for anything el
 
 ### Form errors
 
-`submitForm()` throws a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields`, `retryAfter` (seconds), `limit` and `idempotencyKey`. Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
+`submitForm()` and `formSettings()` throw a `ParallaxFormError` with `code`, `status`, `message`, and sometimes `fix`, `fields`, `retryAfter` (seconds), `limit` and `idempotencyKey`. Decide by `code`: codes never change meaning, and new ones can be added. `message` is written for you, not for visitors.
 
 | `code` | `status` | What to do |
 | --- | --- | --- |
 | `validation_failed` | 422 | Show each entry in `fields` beside its field. At most 20 are listed. |
 | `rate_limited` | 429 | Wait `retryAfter` seconds. `message` says which limit was reached, and `limit` has its name. |
-| `captcha_failed` | 422 | The Turnstile token is missing, used or refused. Show the widget again and send the new token. |
+| `captcha_failed` | 422 | The Turnstile token is missing, used or refused. Read `formSettings()` again, and show a new widget. |
 | `form_paused` | 409 | Tell visitors the form is closed, or resume it in Parallax. |
 | `form_not_found` | 404 | Check the form's key. `fix` lists the keys your application has. |
 | `idempotency_conflict` | 409 | The key was used for a different submission. Use a new one. |
 | `storage_limit_reached` | 429 | The submission looks like spam, and no more spam can be stored. Delete some under Spam in Parallax. |
 | `payload_too_large` | 413 | Shorten the answers. |
 | `unauthenticated` | 401, or 4xx for a token | Check `CMS_URL`, `CMS_CLIENT_ID` and `CMS_CLIENT_SECRET`. |
-| `temporarily_unavailable` | 5xx | Already tried twice. Ask the visitor to try again later. |
-| `network_error` | 0 | Parallax could not be reached, or did not answer in time. Already tried twice. |
+| `temporarily_unavailable` | 5xx | Ask the visitor to try again later. `submitForm()` already tried twice. |
+| `network_error` | 0 | Parallax could not be reached, or did not answer in time. `submitForm()` already tried twice. |
 | `unexpected_response` | any | Something other than Parallax answered, or `CMS_URL` redirects. Set it to the final address of your CMS. A form never follows a redirect, so what a visitor wrote goes nowhere else. |
 
 ### Form limits
@@ -573,6 +604,7 @@ These signals protect your own inbox. Parallax never trusts them for anything el
 | Submissions that look like spam, counted apart | 1,000 a day (UTC) for each application |
 | Test submissions of an application | 100 a day (UTC) |
 | Requests to a form, counting refused ones | 300 a minute |
+| Reading a form's settings, counted apart | 300 a minute |
 | Stored submissions | No limit |
 | Stored submissions that look like spam | 10,000 for an application and 25,000 for all of yours, each for 90 days at most |
 
@@ -591,7 +623,9 @@ curl -s "$CMS_URL/api/v1/forms/contact/submissions" \
   -d '{"fields":{"name":"Ada","email":"ada@example.com","message":"Hello!"},"test":true}'
 ```
 
-A stored submission answers 201, or 200 when the same key and body were sent before. Anything else is `{ "error": { "code", "message", "fix", "fields", "retryAfter" } }`, with the codes above.
+A stored submission answers 201, or 200 when the same key and body were sent before. To read what `formSettings()` returns, send the same token with `GET $CMS_URL/api/v1/forms/contact`. The answer is `{ "formKey": "contact", "turnstile": { "enabled": true, "siteKey": "0x4AAA…" } }`. Keep it for at most 5 minutes.
+
+Anything else is `{ "error": { "code", "message", "fix", "fields", "retryAfter" } }`, with the codes above.
 
 ## Your own queries
 
@@ -617,7 +651,7 @@ Limits on each request: at most 10 root fields (aliases count) and 250 selected 
 
 ## Caching and refresh
 
-The client never caches. Every call asks Parallax, so your website decides what to cache and for how long.
+The client never caches content. Every call asks Parallax, so your website decides what to cache and for how long. The one exception is [`formSettings()`](#stop-spam), which keeps its answer for 5 minutes.
 
 To update pages when an editor publishes, without polling, add a refresh URL to the application in **Applications**. After content changes, Parallax sends:
 
@@ -647,7 +681,7 @@ Every method throws an `Error` whose message says what went wrong:
 | `Content request failed (<status>).` | Parallax could not answer. Retry later. |
 | `Unable to obtain a forms token (<status>). ...` | Check the credentials, as above. If reading content works, your Parallax CMS does not have website forms yet. |
 
-`submitForm()` throws a `ParallaxFormError` with a `code`. See [Form errors](#form-errors).
+`submitForm()` and `formSettings()` throw a `ParallaxFormError` with a `code`. See [Form errors](#form-errors).
 
 A missing or unpublished article, event or collection is not an error. Those return `null`.
 
@@ -664,17 +698,17 @@ If you are an assistant adding Parallax to a website, follow these rules:
 5. **Handle `null`.** `article()`, `event()` and `collection()` return `null` for anything not published. Show a 404 page. Entries from `images()` can be `null` too.
 6. **Treat content as untrusted.** Render `content` with a Markdown renderer that skips raw HTML (`skipHtml` in react-markdown) or sanitizes its output. If you give react-markdown your own `urlTransform`, pass every address that is not `/media/` through `defaultUrlTransform`, or unsafe links such as `javascript:` get through. Render every other field as plain text.
 7. **Show smaller image sizes.** Never put an image's `url` straight into an `<img>`: it is the full-size photo. Use `sizedSource()` or `sizedUrl()` for images and covers, and `sizedMediaUrl()` for pictures in `content`. See [Image sizes](#image-sizes).
-8. **Add caching.** The client has none. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
+8. **Add caching.** The client has none for content. Use the framework's own, such as `revalidate` in Next.js, and offer to add the refresh route from [Caching and refresh](#caching-and-refresh).
 9. **Use the typed methods first.** Reach for `query<T>()` only for fields they lack, and check each field against [`schema/website.graphql`](schema/website.graphql). Do not guess field names. Introspection is turned off.
 10. **Do not pin an old version.** Install without a version, then keep the `^` range npm writes.
-11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets. Ask the user whether a proxy such as Cloudflare stands in front, and leave `visitorIp` out if you cannot tell which header is safe. See [Stop spam](#stop-spam). Name each field, check the required ones yourself because Parallax stores empty answers, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. See [Forms](#forms).
+11. **Submit forms from the server**, never from browser code. Add the hidden field and pass `visitorIp` from the header that the user's host sets. Ask the user whether a proxy such as Cloudflare stands in front, and leave `visitorIp` out if you cannot tell which header is safe. See [Stop spam](#stop-spam). Name each field, check the required ones yourself because Parallax stores empty answers, show `error.fields` beside the fields, and show the same thank-you for every `status`. Never log what a visitor wrote, and never show `error.message` to visitors. Use `test: true` when you try it. For Turnstile, read the site key with `formSettings()` each time the page is rendered, never from a file or a variable, and show the page also when that call fails. See [Forms](#forms).
 12. **Verify with one real call.** After setup, run a small server script that calls `cms.collection()` or `cms.events()`. If it fails, compare the message with [Errors](#errors).
 
 The package ships its types and this README, so `node_modules/@nodak-tech/parallax-cms-client/README.md` and `index.d.ts` are available offline.
 
 ## Versions
 
-The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.8.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
+The package follows semver. Before 1.0.0 a minor version can include breaking changes, so `^0.9.0` takes patches only. Versions up to 0.2.1 were published as `@nodak-tech/parallax-client`, which has been removed from npm. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing
 

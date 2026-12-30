@@ -2,6 +2,14 @@
 
 `@nodak-tech/parallax-cms-client` follows [semantic versioning](https://semver.org/). Before 1.0.0, a minor version (0.x.0) may contain breaking changes; patch versions never do.
 
+## 0.9.0 (2026-12-30)
+
+- `formSettings(formKey)` tells your website whether a form has Turnstile turned on, and which site key to show the widget with. The site key now lives in Parallax next to the secret key, so you can change both without deploying your website.
+- It keeps the answer for 5 minutes, gives up after 3 seconds, and throws a `ParallaxFormError`, so your page can still load and say that the form cannot be sent right now. After `submitForm()` fails with `captcha_failed`, the next call asks Parallax again.
+- New type: `FormSettings`.
+- "Stop spam" in the README shows how to use it.
+- `formSettings()` needs a Parallax CMS that knows it. An older one makes it throw `unexpected_response`. Everything else works as before.
+
 ## 0.8.1 (2026-12-27)
 
 Only the README changes. The code is the same as in 0.8.0.
