@@ -556,7 +556,7 @@ On a page that is the same for everyone, let the browser measure it. Without Jav
 
 3. In your route, pass the widget's token: `turnstileToken: text("cf-turnstile-response")`.
 4. Publish this. Nothing changes for visitors yet.
-5. In Parallax, open the form's **Settings**, set up Turnstile, and enter your website's host names and both keys. From then on, a submission without a token is refused. The widget appears on your website within 5 minutes.
+5. In Parallax, open **Forms**, choose your application, and set up Turnstile under **Spam protection** with your website's host names and both keys. All forms of the application share this. Then make sure that **Turnstile** is on in the **Settings** of each form that should use it. From then on, a submission without a token is refused. The widget appears on your website within 5 minutes.
 
 A token works once and for 5 minutes. When `error.code` is `captcha_failed`, call `formSettings()` again and show the form with the visitor's text and a new widget. Do not only call `turnstile.reset()` in the browser: if the keys changed while the page was open, the widget needs the new site key. If Cloudflare cannot be reached, the submission is saved under Spam instead of being lost.
 
